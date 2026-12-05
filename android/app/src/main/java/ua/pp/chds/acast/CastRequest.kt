@@ -91,7 +91,7 @@ data class CastRequest(
             return when {
                 path.endsWith(".m3u8") || path.endsWith(".m3u") -> "hls"
                 path.endsWith(".mpd") -> "dash"
-                Regex("\.(mp4|m4v|webm|mov|mkv|ogv)$").containsMatchIn(path) -> "progressive"
+                Regex("""\.(mp4|m4v|webm|mov|mkv|ogv)$""").containsMatchIn(path) -> "progressive"
                 else -> null
             }
         }

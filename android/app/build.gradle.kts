@@ -55,7 +55,7 @@ android {
     }
 }
 
-val checkPageScript by tasks.registering {
+val checkPageScript = tasks.register("checkPageScript") {
     val script = pageAssets.resolve("acast-page.js")
     doLast {
         check(script.exists()) { "Missing ${script.path}. Run `npm ci && npm run build` in the repository root first." }
