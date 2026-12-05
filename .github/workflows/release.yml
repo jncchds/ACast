@@ -1,0 +1,64 @@
+# Builds the extension and publishes a GitHub release on pushes to release/X.Y.Z branches.
+# The version comes from the branch name (package.json's version is ignored).
+# A new push to the same release branch moves the tag and replaces the assets.
+name: Release
+
+on:
+  push:
+    branches: ['release/*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - id: v
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#release/}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Branch must be named release/X.Y.Z (got '$GITHUB_REF_NAME')"
+            exit 1
+          fi
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Build
+        run: npm run build
+        env:
+          ACAST_VERSION: ${{ steps.v.outputs.name }}
+          # Optional repository variable (e.g. a custom domain); defaults to https://<owner>.github.io/<repo>.
+          ACAST_SITE_URL: ${{ vars.ACAST_SITE_URL }}
+      - name: Package
+        run: |
+          mkdir dist
+          (cd build/extension && zip -qr "$GITHUB_WORKSPACE/dist/ua.pp.chds.acast-extension-${{ steps.v.outputs.name }}.zip" .)
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ steps.v.outputs.name }}
+          VERSION: ${{ steps.v.outputs.name }}
+        run: |
+          notes="ACast $VERSION from \`$GITHUB_REF_NAME\` @ ${GITHUB_SHA::7}.
+
+          - Chrome extension: unzip, open \`chrome://extensions\`, turn on Developer mode, **Load unpacked** and pick the folder.
+          - Fallback cast page: https://jncchds.github.io/ACast/cast.html (opened by the extension when a site blocks the Cast library)."
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit "$TAG" --notes "$notes"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ACast $VERSION" --notes "$notes"
+          fi

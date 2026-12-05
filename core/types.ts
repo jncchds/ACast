@@ -26,6 +26,8 @@ export interface CastRequest {
   isLive: boolean;
   title: string;
   poster?: string;
+  /** Origin of the page the video came from (for the compatibility report). */
+  pageUrl?: string;
 }
 
 /** Messages exchanged between frames and between extension worlds via window.postMessage. */

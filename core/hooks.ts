@@ -4,6 +4,9 @@ import type { CandidateSource } from './types';
 
 const MAX_TEXT = 2 * 1024 * 1024;
 
+/** The browser's fetch, captured before we wrap it, for our own requests (so they are not recorded as page traffic). */
+export const nativeFetch: typeof fetch = window.fetch.bind(window);
+
 function handle(
   reqUrl: string,
   finalUrl: string,

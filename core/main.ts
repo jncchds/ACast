@@ -1,9 +1,12 @@
 import { isManifestKind } from './classify';
 import { watchVideos } from './detect';
+import { diagnose, VERDICT_LABEL, type Diagnosis } from './diagnose';
+import { openCastPage } from './fallback';
 import { GLOBAL_FLAG, MSG_TAG } from './ids';
 import { installNetworkHooks, watchResourceTiming } from './hooks';
 import { createOverlay, type Overlay } from './overlay';
-import { castMedia, loadCastSdk } from './sender';
+import { recordOutcome, report } from './report';
+import { castMedia, loadCastSdk, SdkBlockedError } from './sender';
 import {
   addManifest,
   buildRequest,
@@ -26,6 +29,8 @@ function shortLabel(url: string, kind: MediaKind): string {
   }
 }
 
+const isWarning = (d: Diagnosis) => d.verdict === 'cors-locked' || d.verdict === 'needs-auth' || d.verdict === 'error';
+
 /**
  * Page-world entry point. Runs in every frame (extension: MAIN world at document_start;
  * bookmarklet: top frame only, late). Casting always happens in the top frame, because
@@ -42,16 +47,34 @@ export function start(): void {
   let overlay: Overlay | null = null;
   const videos = new Set<HTMLVideoElement>();
 
-  // Read-only debug handle: `__ua_pp_chds_acast.candidates()` in DevTools shows what each video would cast.
+  // Read-only debug handle for DevTools:
+  //   __ua_pp_chds_acast.candidates()  what each video would cast, with the TV-reachability diagnosis
+  //   await __ua_pp_chds_acast.report() markdown rows for COMPAT.md
   w[GLOBAL_FLAG] = Object.freeze({
-    candidates: () => [...videos].map((v) => ({ video: v, candidate: candidateFor(v) })),
+    version: __ACAST_VERSION__,
+    candidates: () =>
+      Promise.all(
+        [...videos].map(async (v) => {
+          const candidate = candidateFor(v);
+          return { video: v, candidate, diagnosis: candidate ? await diagnose(candidate.url, candidate.kind) : null };
+        }),
+      ),
+    report,
   });
 
   const updateStates = () => {
     if (!overlay) return;
     for (const v of videos) {
       const c = candidateFor(v);
-      overlay.setState(v, c ? 'ready' : 'unknown', c ? `Cast to TV: ${c.url}` : 'No stream URL found yet — start playback, then try again');
+      if (!c) {
+        overlay.setState(v, 'unknown', 'No stream URL found yet — start playback, then try again');
+        continue;
+      }
+      overlay.setState(v, 'ready', `Cast to TV: ${c.url}`);
+      void diagnose(c.url, c.kind).then((d) => {
+        if (candidateFor(v)?.url !== c.url) return; // candidate changed meanwhile
+        overlay?.setState(v, isWarning(d) ? 'warn' : 'ready', `Cast to TV (${VERDICT_LABEL[d.verdict]}): ${d.detail}\n${c.url}`);
+      });
     }
   };
 
@@ -60,15 +83,43 @@ export function start(): void {
     if (video) ov.setState(video, 'busy');
     try {
       const device = await castMedia(req);
+      recordOutcome(req, 'loaded on TV — check playback');
       if (video) {
         ov.setState(video, 'casting', `Casting to ${device}`);
         video.pause();
       }
       ov.toast(`Casting to ${device}`);
     } catch (e) {
-      if (video) ov.setState(video, 'error', (e as Error).message);
-      if ((e as Error).message !== 'Cancelled.') ov.toast((e as Error).message, undefined, 8000);
-      else if (video) updateStates();
+      const err = e as Error;
+      if (err.message === 'Cancelled.') {
+        updateStates();
+        return;
+      }
+      if (video) ov.setState(video, 'error', err.message);
+      if (err instanceof SdkBlockedError) {
+        recordOutcome(req, 'Cast SDK blocked by page');
+        ov.toast(
+          `${err.message} Cast from the ACast page instead?`,
+          { label: 'Open ACast page', onClick: () => openCastPage(req) },
+          20000,
+        );
+        return;
+      }
+      const d = await diagnose(req.url, req.kind);
+      recordOutcome(req, `failed: ${err.message}`);
+      ov.toast(isWarning(d) ? `${err.message} ${d.detail}` : err.message, undefined, 10000);
+    }
+  };
+
+  const send = (video: HTMLVideoElement, c: Candidate) => {
+    const req = buildRequest(video, c);
+    if (isTop) {
+      void castHere(req, video);
+    } else {
+      // Hand over to the top frame; it shows a confirm toast so the click there opens the picker.
+      const msg: BridgeMessage = { tag: MSG_TAG, type: 'cast-request', req };
+      window.top?.postMessage(msg, '*');
+      video.pause();
     }
   };
 
@@ -100,18 +151,6 @@ export function start(): void {
       return;
     }
     send(video, c);
-  };
-
-  const send = (video: HTMLVideoElement, c: Candidate) => {
-    const req = buildRequest(video, c);
-    if (isTop) {
-      void castHere(req, video);
-    } else {
-      // Hand over to the top frame; it shows a confirm toast so the click there opens the picker.
-      const msg: BridgeMessage = { tag: MSG_TAG, type: 'cast-request', req };
-      window.top?.postMessage(msg, '*');
-      video.pause();
-    }
   };
 
   function ensureOverlay(): Overlay {

@@ -87,5 +87,6 @@ export function buildRequest(video: HTMLVideoElement, c: Candidate): CastRequest
     isLive,
     title: document.title || location.hostname,
     poster: video.poster || undefined,
+    pageUrl: location.origin,
   };
 }

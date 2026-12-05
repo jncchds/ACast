@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ACast test page</title>
 <!-- ?dev loads the locally built page script first, so its network hooks are in place before the players start. -->
-<script>if (/[?&]dev\b/.test(location.search)) document.write('<script src="../extension/dist/page.js"><\/script>');</script>
+<script>if (/[?&]dev\b/.test(location.search)) document.write('<script src="../build/extension/page.js"><\/script>');</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -17,8 +17,8 @@
   <section>
     <h2>1. Progressive MP4 (plain <code>src</code>)</h2>
     <video controls preload="metadata" playsinline
-      poster="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/images/BigBuckBunny.jpg"
-      src="https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"></video>
+      poster="https://media.w3.org/2010/05/sintel/poster.png"
+      src="https://media.w3.org/2010/05/sintel/trailer.mp4"></video>
   </section>
 
   <section>

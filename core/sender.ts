@@ -1,4 +1,5 @@
 import { inspectHls } from './classify';
+import { nativeFetch } from './hooks';
 import type { CastRequest, HlsSegmentFormat } from './types';
 
 const SDK_URL = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
@@ -8,6 +9,9 @@ type CastWindow = Window & {
   cast?: typeof cast;
   chrome?: typeof chrome;
 };
+
+/** The page did not let us load the Cast SDK (usually its Content Security Policy). */
+export class SdkBlockedError extends Error {}
 
 let sdkPromise: Promise<void> | null = null;
 let configured = false;
@@ -35,9 +39,9 @@ export function loadCastSdk(): Promise<void> {
     const s = document.createElement('script');
     s.src = SDK_URL;
     s.async = true;
-    s.onerror = () => reject(new Error('Could not load the Cast SDK (the page may block it).'));
+    s.onerror = () => reject(new SdkBlockedError('This site blocks the Cast library.'));
     (document.head || document.documentElement).appendChild(s);
-    setTimeout(() => reject(new Error('Timed out loading the Cast SDK.')), 15000);
+    setTimeout(() => reject(new SdkBlockedError('Timed out loading the Cast library.')), 15000);
   });
   sdkPromise.catch(() => {
     sdkPromise = null;
@@ -67,7 +71,7 @@ export function hasSession(): boolean {
 
 async function fetchText(url: string): Promise<string | null> {
   try {
-    const r = await fetch(url, { credentials: 'include' });
+    const r = await nativeFetch(url, { credentials: 'include' });
     return r.ok ? await r.text() : null;
   } catch {
     return null;

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ACast cast page</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>ACast</h1>
+  <section id="empty" hidden>
+    <h2>Nothing to cast</h2>
+    <p>This page is opened by the ACast extension when a site blocks the Cast library. Open it from a video's Cast button.</p>
+  </section>
+  <section id="item" hidden>
+    <div class="media">
+      <img id="poster" alt="" hidden>
+      <div>
+        <h2 id="title"></h2>
+        <p class="meta"><span id="kind"></span> · <span id="from"></span></p>
+        <p class="url" id="url"></p>
+      </div>
+    </div>
+    <p id="verdict" class="verdict">Checking whether the TV can fetch this stream…</p>
+    <div class="actions">
+      <button id="cast" type="button" class="primary">Cast to TV</button>
+      <button id="stop" type="button" hidden>Stop casting</button>
+    </div>
+    <p id="status" role="status"></p>
+  </section>
+</main>
+<script src="cast.js"></script>
+</body>
+</html>

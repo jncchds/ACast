@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACast fixtures</title>
+<script>if (/[?&]dev\b/.test(location.search)) document.write('<script src="../build/extension/page.js"><\/script>');</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>ACast fixtures</h1>
+  <p>Local only (<code>npm run serve</code>). The same stream, served three ways. Pick one; the cast button's tooltip and
+     the table below show what ACast's check predicts for the TV.</p>
+  <div class="actions">
+    <button type="button" data-src="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">CORS open (public)</button>
+    <button type="button" data-src="/fixtures/sitelocked.m3u8">Site-locked (no CORS)</button>
+    <button type="button" data-src="/fixtures/locked.m3u8">Needs cookie</button>
+  </div>
+  <section>
+    <video id="v" controls playsinline></video>
+  </section>
+  <section>
+    <h2>Check result</h2>
+    <pre id="out">Pick a stream.</pre>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js"></script>
+<script>
+  document.cookie = 'acast_fixture=1; path=/fixtures; SameSite=Lax';
+  const v = document.getElementById('v');
+  const out = document.getElementById('out');
+  let hls;
+  document.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', async () => {
+    hls?.destroy();
+    hls = new Hls();
+    hls.loadSource(b.dataset.src);
+    hls.attachMedia(v);
+    out.textContent = 'Checking…';
+    const api = window.__ua_pp_chds_acast;
+    if (!api) { out.textContent = 'ACast is not loaded (open with ?dev or install the extension).'; return; }
+    await new Promise((r) => setTimeout(r, 1500));
+    const [c] = await api.candidates();
+    out.textContent = c?.candidate
+      ? `${c.candidate.url}\n→ ${c.diagnosis.verdict}${c.diagnosis.approximate ? ' (approx.)' : ''}: ${c.diagnosis.detail}`
+      : 'No stream detected yet.';
+  }));
+</script>
+</body>
+</html>

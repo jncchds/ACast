@@ -6,7 +6,7 @@ export interface ToastAction {
   onClick: () => void;
 }
 
-export type ButtonState = 'ready' | 'unknown' | 'busy' | 'casting' | 'error';
+export type ButtonState = 'ready' | 'warn' | 'unknown' | 'busy' | 'casting' | 'error';
 
 const CAST_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 3H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2ZM1 18v3h3a3 3 0 0 0-3-3Zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7Zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10Z"/></svg>`;
 
@@ -22,6 +22,7 @@ button.cast {
 button.cast:hover, button.cast:focus-visible { opacity: 1; background: rgba(20,20,20,.85); }
 button.cast svg { width: 22px; height: 22px; display: block; }
 button.cast[data-state="unknown"] { color: #bbb; }
+button.cast[data-state="warn"] { color: #fdd663; }
 button.cast[data-state="busy"] { animation: pulse 1s infinite; }
 button.cast[data-state="casting"] { color: #8ab4f8; opacity: 1; }
 button.cast[data-state="error"] { color: #f28b82; }
