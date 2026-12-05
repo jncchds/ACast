@@ -1,0 +1,19 @@
+{
+  "name": "ua.pp.chds.acast",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cast button for any web video: sends the media URL to Chromecast / Google TV without a proxy.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "serve": "node scripts/serve.mjs"
+  },
+  "devDependencies": {
+    "@types/chrome": "*",
+    "@types/chromecast-caf-sender": "*",
+    "esbuild": "^0.28.2",
+    "typescript": "*"
+  }
+}

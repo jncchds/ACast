@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "ACast",
+  "short_name": "ACast",
+  "version": "0.1.0",
+  "description": "Adds a Cast button to web videos and plays them on Chromecast / Google TV, without a proxy.",
+  "permissions": ["webRequest"],
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "service_worker": "dist/background.js" },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["dist/page.js"],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["dist/isolated.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ]
+}

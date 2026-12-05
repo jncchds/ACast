@@ -1,0 +1,15 @@
+:root { --bg: #ffffff; --fg: #1f1f1f; --muted: #5f6368; --card: #f1f3f4; --accent: #1a73e8; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #121212; --fg: #e8eaed; --muted: #9aa0a6; --card: #1e1f20; --accent: #8ab4f8; }
+}
+:root[data-theme="dark"] { --bg: #121212; --fg: #e8eaed; --muted: #9aa0a6; --card: #1e1f20; --accent: #8ab4f8; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6rem; margin: 0 0 8px; }
+h2 { font-size: 1.05rem; margin: 0 0 10px; }
+p { color: var(--muted); }
+a { color: var(--accent); }
+code { font-size: .9em; }
+section { background: var(--card); border-radius: 12px; padding: 16px; margin: 20px 0; }
+video, iframe { width: 100%; aspect-ratio: 16 / 9; background: #000; border: 0; border-radius: 8px; display: block; }
