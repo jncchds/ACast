@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Embedded HLS player</title>
-<script>if (/[?&]dev\b/.test(parent.location.search)) document.write('<script src="../build/extension/page.js"><\/script>');</script>
+<!-- Without the extension (or the Android app), load ACast's page script here, before the players start, so its
+     network hooks see their requests: the local build when served from the repo, acast.js on GitHub Pages. -->
+<script>if (!window.__ua_pp_chds_acast) document.write('<script src="' + (location.pathname.includes('/docs/') ? '../build/extension/page.js' : 'acast.js') + '"><\/script>');</script>
 <style>html,body{margin:0;background:#000}video{width:100%;height:100vh;display:block}</style>
 </head>
 <body>

@@ -48,6 +48,8 @@ export interface HlsInfo {
   variants: string[];
   /** Segment format (media playlists only). */
   segmentFormat?: HlsSegmentFormat;
+  /** Sum of segment lengths in seconds (complete media playlists only, i.e. not live). */
+  duration?: number;
 }
 
 /** Parse just enough of an HLS playlist to know what it is. */
@@ -85,5 +87,22 @@ export function inspectHls(text: string, baseUrl: string): HlsInfo | null {
     if (/\.(mp4|m4s|m4v|cmfv)$/.test(p)) segmentFormat = 'fmp4';
     else if (/\.(aac|adts)$/.test(p)) segmentFormat = 'aac';
   }
-  return { isMaster: false, variants: [], segmentFormat };
+  let duration: number | undefined;
+  if (lines.includes('#EXT-X-ENDLIST')) {
+    duration = 0;
+    for (const l of lines) {
+      const m = /^#EXTINF:\s*([\d.]+)/.exec(l);
+      if (m) duration += Number(m[1]);
+    }
+  }
+  return { isMaster: false, variants: [], segmentFormat, duration };
+}
+
+/** mediaPresentationDuration of a static (on-demand) DASH manifest, in seconds. */
+export function dashDuration(text: string): number | undefined {
+  if (/\btype\s*=\s*["']dynamic["']/.test(text)) return undefined;
+  const m = /mediaPresentationDuration\s*=\s*["']P(?:(\d+)D)?T?(?:([\d.]+)H)?(?:([\d.]+)M)?(?:([\d.]+)S)?["']/.exec(text);
+  if (!m) return undefined;
+  const [d, h, min, s] = m.slice(1).map((x) => Number(x ?? 0));
+  return d * 86400 + h * 3600 + min * 60 + s;
 }

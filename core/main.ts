@@ -6,15 +6,17 @@ import { GLOBAL_FLAG, MSG_TAG } from './ids';
 import { installNetworkHooks, watchResourceTiming } from './hooks';
 import { createOverlay, type Overlay } from './overlay';
 import { recordOutcome, report } from './report';
-import { castMedia, loadCastSdk, SdkBlockedError } from './sender';
+import type { CastHost } from './hosts/types';
+import { webHost } from './hosts/web';
+import { SdkBlockedError } from './sender';
 import {
   addManifest,
   buildRequest,
   candidateFor,
   choose,
   hasChoice,
-  manifestList,
   onStoreChange,
+  optionsFor,
   usesMse,
 } from './store';
 import type { BridgeMessage, Candidate, CastRequest, MediaKind } from './types';
@@ -36,7 +38,7 @@ const isWarning = (d: Diagnosis) => d.verdict === 'cors-locked' || d.verdict ===
  * bookmarklet: top frame only, late). Casting always happens in the top frame, because
  * the Cast SDK and its device picker are not reliable inside cross-origin iframes.
  */
-export function start(): void {
+export function start(host: CastHost = webHost): void {
   const w = window as unknown as Record<string, unknown>;
   if (w[GLOBAL_FLAG]) return;
 
@@ -81,14 +83,27 @@ export function start(): void {
   const castHere = async (req: CastRequest, video?: HTMLVideoElement) => {
     const ov = ensureOverlay();
     if (video) ov.setState(video, 'busy');
+    let playback: { text: string; ok: boolean } | null = null;
+    const showPlayback = () => {
+      if (!playback) return;
+      recordOutcome(req, playback.ok ? 'playing on TV' : `TV: ${playback.text}`);
+      if (video) ov.setState(video, playback.ok ? 'casting' : 'error', playback.text);
+      ov.toast(playback.text, undefined, playback.ok ? 5000 : 15000);
+    };
+    let loaded = false;
     try {
-      const device = await castMedia(req);
-      recordOutcome(req, 'loaded on TV — check playback');
+      const status = await host.cast(req, (text, ok) => {
+        playback = { text, ok };
+        if (loaded) showPlayback(); // otherwise shown right after the "Casting to …" toast below
+      });
+      loaded = true;
+      recordOutcome(req, 'loaded on TV, waiting for playback');
       if (video) {
-        ov.setState(video, 'casting', `Casting to ${device}`);
+        ov.setState(video, 'casting', status);
         video.pause();
       }
-      ov.toast(`Casting to ${device}`);
+      ov.toast(status);
+      showPlayback();
     } catch (e) {
       const err = e as Error;
       if (err.message === 'Cancelled.') {
@@ -113,7 +128,7 @@ export function start(): void {
 
   const send = (video: HTMLVideoElement, c: Candidate) => {
     const req = buildRequest(video, c);
-    if (isTop) {
+    if (isTop || host.castsInAnyFrame) {
       void castHere(req, video);
     } else {
       // Hand over to the top frame; it shows a confirm toast so the click there opens the picker.
@@ -131,8 +146,8 @@ export function start(): void {
       return;
     }
 
-    // Several MediaSource players in one frame: we can't tell which manifest feeds which, so ask once.
-    const options = manifestList();
+    // Several MediaSource players in one frame and the stream lengths don't tell them apart: ask once.
+    const options = optionsFor(video);
     const mseCount = [...videos].filter((v) => v.isConnected && usesMse(v)).length;
     if (usesMse(video) && !hasChoice(video) && mseCount > 1 && options.length > 1) {
       ov.toast(
@@ -155,7 +170,7 @@ export function start(): void {
 
   function ensureOverlay(): Overlay {
     overlay ??= createOverlay(onCast, () => {
-      if (isTop) loadCastSdk().catch(() => {});
+      host.prepare?.();
     });
     return overlay;
   }
@@ -165,6 +180,7 @@ export function start(): void {
     ensureOverlay().attach(v);
     updateStates();
     v.addEventListener('loadedmetadata', updateStates);
+    v.addEventListener('durationchange', updateStates);
   });
   onStoreChange(updateStates);
 
@@ -176,7 +192,7 @@ export function start(): void {
       addManifest(m.url, m.kind, 'webRequest');
     } else if (m.type === 'cast-request' && isTop && m.req && typeof m.req.url === 'string') {
       const ov = ensureOverlay();
-      loadCastSdk().catch(() => {});
+      host.prepare?.();
       ov.toast(`Cast “${m.req.title}” from an embedded player?`, { label: 'Cast', onClick: () => void castHere(m.req) }, 20000);
     }
   });
