@@ -83,14 +83,27 @@ export function start(host: CastHost = webHost): void {
   const castHere = async (req: CastRequest, video?: HTMLVideoElement) => {
     const ov = ensureOverlay();
     if (video) ov.setState(video, 'busy');
+    let playback: { text: string; ok: boolean } | null = null;
+    const showPlayback = () => {
+      if (!playback) return;
+      recordOutcome(req, playback.ok ? 'playing on TV' : `TV: ${playback.text}`);
+      if (video) ov.setState(video, playback.ok ? 'casting' : 'error', playback.text);
+      ov.toast(playback.text, undefined, playback.ok ? 5000 : 15000);
+    };
+    let loaded = false;
     try {
-      const status = await host.cast(req);
-      recordOutcome(req, 'loaded on TV — check playback');
+      const status = await host.cast(req, (text, ok) => {
+        playback = { text, ok };
+        if (loaded) showPlayback(); // otherwise shown right after the "Casting to …" toast below
+      });
+      loaded = true;
+      recordOutcome(req, 'loaded on TV, waiting for playback');
       if (video) {
         ov.setState(video, 'casting', status);
         video.pause();
       }
       ov.toast(status);
+      showPlayback();
     } catch (e) {
       const err = e as Error;
       if (err.message === 'Cancelled.') {

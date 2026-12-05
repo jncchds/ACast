@@ -6,7 +6,7 @@ export const webHost: CastHost = {
   prepare() {
     if (window === window.top) loadCastSdk().catch(() => {});
   },
-  async cast(req) {
-    return `Casting to ${await castMedia(req)}`;
+  async cast(req, onPlayback) {
+    return `Casting to ${await castMedia(req, onPlayback)}`;
   },
 };

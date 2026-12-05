@@ -95,7 +95,7 @@ export async function probeHlsFormat(url: string): Promise<HlsSegmentFormat | un
  * Start a session if needed and load the media on the receiver.
  * Must be called from a user gesture when no session exists yet.
  */
-export async function castMedia(req: CastRequest): Promise<string> {
+export async function castMedia(req: CastRequest, onPlayback?: PlaybackReport): Promise<string> {
   await loadCastSdk();
   const ctx = context();
   if (!ctx.getCurrentSession()) {
@@ -147,7 +147,64 @@ export async function castMedia(req: CastRequest): Promise<string> {
   } catch (e) {
     throw new Error(`The TV could not load this stream: ${describe(e)}`);
   }
+  if (onPlayback) watchPlayback(session, onPlayback);
   return session.getCastDevice().friendlyName;
+}
+
+/** What happened on the TV after it accepted the stream: ok = it started playing. */
+export type PlaybackReport = (text: string, ok: boolean) => void;
+
+const WATCH_MS = 45000;
+
+/**
+ * A successful LOAD only means the receiver accepted the request; it can still fail while fetching
+ * or decoding. Follow the media status until playback starts, the receiver gives up, or we time out.
+ */
+function watchPlayback(session: cast.framework.CastSession, report: PlaybackReport): void {
+  const media = session.getMediaSession();
+  if (!media) return;
+  const { PlayerState, IdleReason } = chrome.cast.media;
+  let done = false;
+  let sawBuffering = false;
+  const finish = (text: string, ok: boolean) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    media.removeUpdateListener(listener);
+    if (!ok) console.warn('[ACast] TV playback:', text, { playerState: media.playerState, idleReason: media.idleReason });
+    report(text, ok);
+  };
+  const listener = (alive: boolean) => {
+    const state = media.playerState;
+    if (state === PlayerState.PLAYING) return finish('Playing on the TV.', true);
+    if (state === PlayerState.PAUSED) return finish('Loaded on the TV (paused).', true);
+    if (state === PlayerState.BUFFERING) sawBuffering = true;
+    // IDLE right after LOAD with no reason is transient; only an IdleReason or a dead session is final.
+    if (state === PlayerState.IDLE && (media.idleReason || !alive)) {
+      if (media.idleReason === IdleReason.ERROR) {
+        finish(
+          'The TV accepted the stream but could not play it (receiver error). Its media player failed on the segments or the codecs.',
+          false,
+        );
+      } else if (media.idleReason === IdleReason.FINISHED) {
+        finish('The TV played to the end straight away: it probably read the stream as empty.', false);
+      } else {
+        finish(`Playback on the TV stopped (${media.idleReason ?? 'session ended'}).`, false);
+      }
+    }
+  };
+  const timer = setTimeout(
+    () =>
+      finish(
+        sawBuffering
+          ? 'The TV has been buffering for 45 s without starting. It may be failing to fetch segments.'
+          : `The TV has not started after 45 s (state: ${media.playerState ?? 'unknown'}).`,
+        false,
+      ),
+    WATCH_MS,
+  );
+  media.addUpdateListener(listener);
+  listener(true);
 }
 
 function describe(e: unknown): string {
