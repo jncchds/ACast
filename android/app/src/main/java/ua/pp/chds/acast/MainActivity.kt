@@ -1,0 +1,412 @@
+package ua.pp.chds.acast
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.Patterns
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.mediarouter.app.MediaRouteButton
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.material.progressindicator.LinearProgressIndicator
+import org.json.JSONObject
+
+/**
+ * A small browser whose pages get ACast's cast buttons (the shared web core, injected into every frame),
+ * plus a panel for streams handed over directly (Share → ACast, the bookmarklet's acast:// intent).
+ */
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var web: WebView
+    private lateinit var urlField: EditText
+    private lateinit var progress: LinearProgressIndicator
+    private lateinit var caster: Caster
+
+    private lateinit var panel: View
+    private lateinit var panelTitle: TextView
+    private lateinit var panelSource: TextView
+    private lateinit var panelUrl: TextView
+    private lateinit var panelStatus: TextView
+    private lateinit var panelCast: Button
+    private lateinit var panelOpen: Button
+    private var panelRequest: CastRequest? = null
+
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+
+    /** Reply channel to the top frame's script, for manifests seen by [WebViewClient.shouldInterceptRequest]. */
+    private var mainFrameProxy: JavaScriptReplyProxy? = null
+
+    /** Pages may only cast right after the user touched the page, so ads/iframes can't hijack the TV. */
+    private var lastTouch = 0L
+
+    private var injectAfterLoad = false
+    private val pageScript by lazy { assets.open("acast-page.js").bufferedReader().use { it.readText() } }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        web = findViewById(R.id.web)
+        urlField = findViewById(R.id.url)
+        progress = findViewById(R.id.progress)
+        panel = findViewById(R.id.cast_panel)
+        panelTitle = findViewById(R.id.panel_title)
+        panelSource = findViewById(R.id.panel_source)
+        panelUrl = findViewById(R.id.panel_url)
+        panelStatus = findViewById(R.id.panel_status)
+        panelCast = findViewById(R.id.panel_cast)
+        panelOpen = findViewById(R.id.panel_open)
+
+        val routeButton = findViewById<MediaRouteButton>(R.id.cast_button)
+        caster = Caster(this, routeButton)
+        if (caster.isAvailable) CastButtonFactory.setUpMediaRouteButton(applicationContext, routeButton)
+        else routeButton.visibility = View.GONE
+
+        setUpWebView()
+        setUpUrlField()
+        setUpPanel()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goBack()
+        })
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState)
+        if (!handleIntent(intent) && savedInstanceState == null) loadUrl(BuildConfig.START_URL)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        caster.start()
+    }
+
+    override fun onStop() {
+        caster.stop()
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        web.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        web.destroy()
+        super.onDestroy()
+    }
+
+    // region Intents
+
+    /** @return true when the intent opened something (a page or the cast panel). */
+    private fun handleIntent(intent: Intent?): Boolean {
+        intent ?: return false
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return false
+                val url = firstUrl(text) ?: run {
+                    toast(getString(R.string.status_no_app))
+                    return false
+                }
+                val direct = CastRequest.fromDirectUrl(url, intent.getStringExtra(Intent.EXTRA_SUBJECT))
+                if (direct != null) showPanel(direct) else loadUrl(url)
+                return true
+            }
+            Intent.ACTION_VIEW -> {
+                val data = intent.data ?: return false
+                if (data.scheme != "acast") return false
+                // From the bookmarklet (S.req extra) or a plain acast://cast#<json> link.
+                val json = intent.getStringExtra("req") ?: data.fragment
+                val req = CastRequest.fromJson(json) ?: return false
+                showPanel(req)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun firstUrl(text: String): String? {
+        val m = Patterns.WEB_URL.matcher(text)
+        while (m.find()) {
+            val candidate = m.group()
+            if (candidate.startsWith("http://", true) || candidate.startsWith("https://", true)) return candidate
+        }
+        return null
+    }
+
+    // endregion
+
+    // region Cast panel
+
+    private fun setUpPanel() {
+        findViewById<Button>(R.id.panel_dismiss).setOnClickListener { panel.visibility = View.GONE }
+        panelOpen.setOnClickListener {
+            panelRequest?.pageUrl?.let { loadUrl(it) }
+            panel.visibility = View.GONE
+        }
+        panelCast.setOnClickListener {
+            val req = panelRequest ?: return@setOnClickListener
+            panelCast.isEnabled = false
+            setPanelStatus(getString(R.string.status_connecting))
+            caster.cast(req) { result ->
+                panelCast.isEnabled = true
+                setPanelStatus(result.fold({ it }, { it.message?.takeIf { m -> m != "Cancelled." } }))
+            }
+        }
+    }
+
+    private fun showPanel(req: CastRequest) {
+        panelRequest = req
+        panelTitle.text = req.title
+        val host = req.pageUrl?.let { Uri.parse(it).host }
+        panelSource.text = listOfNotNull(req.kind.uppercase(), host?.let { getString(R.string.cast_panel_from, it) }).joinToString(" · ")
+        panelUrl.text = req.url
+        panelOpen.visibility = if (req.pageUrl != null) View.VISIBLE else View.GONE
+        setPanelStatus(null)
+        panel.visibility = View.VISIBLE
+    }
+
+    private fun setPanelStatus(text: String?) {
+        panelStatus.text = text
+        panelStatus.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    // endregion
+
+    // region Browser
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    private fun setUpWebView() {
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            setSupportMultipleWindows(false)
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
+        web.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_UP) lastTouch = SystemClock.elapsedRealtime()
+            false
+        }
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, BRIDGE_NAME, setOf("*"), ::onPageMessage)
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            WebViewCompat.addDocumentStartJavaScript(web, pageScript, setOf("*"))
+        } else {
+            injectAfterLoad = true // older WebView: top frame only, after load
+        }
+
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val uri = request.url
+                return when (uri.scheme?.lowercase()) {
+                    "http", "https" -> false
+                    "intent" -> {
+                        openIntentUri(uri.toString())
+                        true
+                    }
+                    else -> {
+                        openExternal(Intent(Intent.ACTION_VIEW, uri))
+                        true
+                    }
+                }
+            }
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                mainFrameProxy = null
+                if (!urlField.hasFocus()) urlField.setText(url)
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (injectAfterLoad) view.evaluateJavascript(pageScript, null)
+            }
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                // Sees every request, including ones from workers that the page hooks can't see. Observe only.
+                val url = request.url.toString()
+                val kind = CastRequest.classify(url)
+                if (kind == "hls" || kind == "dash") {
+                    val msg = JSONObject().put("type", "manifest").put("url", url).put("kind", kind).toString()
+                    runOnUiThread { mainFrameProxy?.postMessage(msg) }
+                }
+                return null
+            }
+        }
+
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                progress.visibility = if (newProgress < 100) View.VISIBLE else View.GONE
+                progress.setProgressCompat(newProgress, true)
+            }
+
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) = enterFullscreen(view, callback)
+            override fun onHideCustomView() = exitFullscreen()
+        }
+    }
+
+    private fun onPageMessage(
+        view: WebView,
+        message: WebMessageCompat,
+        sourceOrigin: Uri,
+        isMainFrame: Boolean,
+        replyProxy: JavaScriptReplyProxy,
+    ) {
+        val msg = try {
+            JSONObject(message.data ?: return)
+        } catch (_: Exception) {
+            return
+        }
+        when (msg.optString("type")) {
+            "hello" -> if (isMainFrame) mainFrameProxy = replyProxy
+            "cast" -> {
+                val id = msg.optInt("id")
+                fun reply(ok: Boolean, text: String) = replyProxy.postMessage(
+                    JSONObject().put("type", "result").put("id", id).put("ok", ok).put("message", text).toString(),
+                )
+                if (SystemClock.elapsedRealtime() - lastTouch > USER_ACTION_WINDOW_MS) {
+                    reply(false, "Cancelled.")
+                    return
+                }
+                val req = msg.optJSONObject("req")?.let { CastRequest.fromJson(it) }
+                    ?: return reply(false, "Invalid cast request.")
+                caster.cast(req) { result -> result.fold({ reply(true, it) }, { reply(false, it.message ?: "Cast failed.") }) }
+            }
+        }
+    }
+
+    private fun setUpUrlField() {
+        urlField.setOnEditorActionListener { v, actionId, event ->
+            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_GO || enter) {
+                loadUrl(toUrl(v.text.toString()))
+                v.clearFocus()
+                getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun toUrl(input: String): String {
+        val text = input.trim()
+        if (Regex("^[a-z][a-z0-9+.-]*://", RegexOption.IGNORE_CASE).containsMatchIn(text)) return text
+        if (!text.contains(' ') && text.contains('.')) return "https://$text"
+        return "https://www.google.com/search?q=" + Uri.encode(text)
+    }
+
+    private fun loadUrl(url: String) {
+        panel.visibility = View.GONE
+        urlField.setText(url)
+        web.loadUrl(url)
+    }
+
+    private fun goBack() {
+        when {
+            fullscreenView != null -> exitFullscreen()
+            panel.visibility == View.VISIBLE -> panel.visibility = View.GONE
+            web.canGoBack() -> web.goBack()
+            else -> finish()
+        }
+    }
+
+    private fun openIntentUri(uri: String) {
+        val intent = try {
+            Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
+        } catch (_: Exception) {
+            return
+        }
+        // Our own hand-off (e.g. the bookmarklet on a page opened here): handle it in place.
+        if (intent.`package` == packageName || intent.data?.scheme == "acast") {
+            intent.data = intent.data ?: Uri.parse("acast://cast")
+            intent.action = Intent.ACTION_VIEW
+            handleIntent(intent)
+            return
+        }
+        intent.addCategory(Intent.CATEGORY_BROWSABLE)
+        intent.component = null
+        intent.selector = null
+        try {
+            startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            intent.getStringExtra("browser_fallback_url")?.let { loadUrl(it) }
+        }
+    }
+
+    private fun openExternal(intent: Intent) {
+        try {
+            startActivity(intent.addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            toast(getString(R.string.status_no_app))
+        }
+    }
+
+    private fun enterFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {
+        if (fullscreenView != null) {
+            callback.onCustomViewHidden()
+            return
+        }
+        fullscreenView = view
+        fullscreenCallback = callback
+        (window.decorView as FrameLayout).addView(
+            view,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    private fun exitFullscreen() {
+        val view = fullscreenView ?: return
+        (window.decorView as FrameLayout).removeView(view)
+        fullscreenView = null
+        fullscreenCallback?.onCustomViewHidden()
+        fullscreenCallback = null
+        WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    // endregion
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private companion object {
+        /** Must match the WebMessageListener name the page script expects (core/hosts/android.ts). */
+        const val BRIDGE_NAME = "ACastNative"
+        const val USER_ACTION_WINDOW_MS = 5_000L
+    }
+}

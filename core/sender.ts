@@ -79,7 +79,7 @@ async function fetchText(url: string): Promise<string | null> {
 }
 
 /** For HLS the receiver must be told whether segments are MPEG-TS or fMP4. Best effort. */
-async function probeHlsFormat(url: string): Promise<HlsSegmentFormat | undefined> {
+export async function probeHlsFormat(url: string): Promise<HlsSegmentFormat | undefined> {
   const text = await fetchText(url);
   if (!text) return undefined;
   const info = inspectHls(text, url);

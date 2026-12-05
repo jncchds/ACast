@@ -1,6 +1,11 @@
-# Builds the extension and publishes a GitHub release on pushes to release/X.Y.Z branches.
-# The version comes from the branch name (package.json's version is ignored).
-# A new push to the same release branch moves the tag and replaces the assets.
+# Builds the Chrome extension and the Android app and publishes a GitHub release on pushes to
+# release/X.Y.Z branches. The version comes from the branch name (package.json's version is ignored);
+# the Android versionCode is the workflow run number. A new push to the same release branch moves the
+# tag and replaces the assets.
+#
+# Android signing secrets (same names as the other apps): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD
+# (also the key password) and ANDROID_KEY_ALIAS. Without them the APK is signed with a throwaway debug key
+# and named "-debug-signed": installable, but it can't be updated by a properly signed build later.
 name: Release
 
 on:
@@ -40,10 +45,39 @@ jobs:
           ACAST_VERSION: ${{ steps.v.outputs.name }}
           # Optional repository variable (e.g. a custom domain); defaults to https://<owner>.github.io/<repo>.
           ACAST_SITE_URL: ${{ vars.ACAST_SITE_URL }}
-      - name: Package
+      - name: Package extension
         run: |
           mkdir dist
           (cd build/extension && zip -qr "$GITHUB_WORKSPACE/dist/ua.pp.chds.acast-extension-${{ steps.v.outputs.name }}.zip" .)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set; the APK is signed with a debug key"
+            echo "suffix=-debug-signed" >> "$GITHUB_OUTPUT"
+          else
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/acast.jks"
+            echo "ACAST_KEYSTORE_FILE=$RUNNER_TEMP/acast.jks" >> "$GITHUB_ENV"
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Android APK
+        working-directory: android
+        env:
+          ACAST_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ACAST_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          ./gradlew assembleRelease --console=plain -PacastVersion=${{ steps.v.outputs.name }} -PacastBuild=$GITHUB_RUN_NUMBER
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/ua.pp.chds.acast-${{ steps.v.outputs.name }}${{ steps.signing.outputs.suffix }}.apk"
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/acast.jks"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,8 +87,9 @@ jobs:
         run: |
           notes="ACast $VERSION from \`$GITHUB_REF_NAME\` @ ${GITHUB_SHA::7}.
 
+          - Android: install the \`.apk\`, then Share a page to ACast or browse to it in the app.
           - Chrome extension: unzip, open \`chrome://extensions\`, turn on Developer mode, **Load unpacked** and pick the folder.
-          - Fallback cast page: https://jncchds.github.io/ACast/cast.html (opened by the extension when a site blocks the Cast library)."
+          - Bookmarklet (no install): https://jncchds.github.io/ACast/bookmarklet.html"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
             gh release edit "$TAG" --notes "$notes"

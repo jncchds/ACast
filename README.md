@@ -2,10 +2,21 @@
 
 Adds a **Cast** button to the corner of web videos and plays them on **Chromecast / Google TV**, without a proxy.
 
-Status: **proof of concept (Tier 0)**. A desktop Chrome extension finds the stream URL, checks whether the TV can fetch it, and sends it to Google's Default Media Receiver.
+Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether the TV can fetch it, and sends it to Google's Default Media Receiver. It comes in three forms:
 
-## Install (from a release)
+| | Where | How it casts |
+|---|---|---|
+| **Android app** | Android phones | Its own browser (Share a page → ACast, or type an address) with the same Cast buttons; Google's native Cast SDK, so no site can block it |
+| **Bookmarklet** | Chrome on Android (and desktop) | No install; on Android it hands the stream to the app, or to the ACast cast page if the app isn't installed |
+| **Chrome extension** | Desktop Chrome | Cast buttons on every page; the web Cast SDK, with the cast page as a fallback |
 
+## Install
+
+**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
+
+**Bookmarklet:** open https://jncchds.github.io/ACast/bookmarklet.html and follow the steps.
+
+**Chrome extension:**
 1. Download `ua.pp.chds.acast-extension-<version>.zip` from the repository's **Releases** and unzip it.
 2. Open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick the unzipped folder.
 3. Use a Chromecast or Google TV on the same Wi-Fi as the laptop.
@@ -32,7 +43,10 @@ Status: **proof of concept (Tier 0)**. A desktop Chrome extension finds the stre
 | Overlay | `core/overlay.ts` | Cast buttons and toasts in a closed Shadow DOM, positioned over each video (works in fullscreen) |
 | Sender | `core/sender.ts` | Injects the Cast Web Sender SDK, opens the device picker, detects the HLS segment format, and sends `LOAD` with the current time, title and poster |
 | Fallback | `core/fallback.ts`, `docs/src/cast-page.ts` | The cast page on GitHub Pages, for sites that block the SDK |
+| Hosts | `core/hosts/` | Where a cast goes: `web` (Cast Web SDK), `android` (the app, via a `WebMessageListener` bridge), `bookmarklet` (app intent on Android, web SDK elsewhere) |
 | Extension | `extension/` | MV3: `page.js` runs in the page (MAIN world); `background.js` sniffs manifests with `webRequest` and relays them through `isolated.js` |
+| Android app | `android/` | Kotlin. WebView with the core injected into every frame at document start, `shouldInterceptRequest` sniffing, native Cast SDK with media notification, Share target and `acast://cast` hand-off. Pages can only cast within 5 s of the user touching them |
+| Bookmarklet | `docs/src/loader.js`, `docs/src/bookmarklet.ts` | Loads `acast.js` from the site; if the page blocks it, a built-in scan finds the stream and hands it over directly |
 
 Videos in iframes hand the cast request to the top page, which asks for one confirming click (the device picker needs a user click in the top frame).
 
@@ -40,13 +54,22 @@ Videos in iframes hand the cast request to the top page, which asks for one conf
 
 ```bash
 npm install
-npm run build        # build/extension (unpacked extension) and build/site (GitHub Pages)
+npm run build        # build/extension, build/site (GitHub Pages), build/android-assets (app's page script)
 npm run serve        # local test server on http://localhost:8080
 ```
 
-- `http://localhost:8080/docs/test.html?dev`: MP4, HLS (TS and fMP4), DASH and iframe cases, without installing the extension. `?dev` loads the built page script directly; drop it when the extension is installed.
-- `http://localhost:8080/docs/fixtures.html?dev`: the same stream served CORS-open, site-locked and cookie-protected, to check the prediction.
-- Add `&csp` to either URL to imitate a site that blocks the Cast library, which triggers the fallback.
+- `http://localhost:8080/docs/test.html`: MP4, HLS (TS and fMP4), DASH and iframe cases. Without the extension the page loads the built page script itself.
+- `http://localhost:8080/docs/fixtures.html`: the same stream served CORS-open, site-locked and cookie-protected, to check the prediction.
+- Add `?csp` to either URL to imitate a site that blocks the Cast library, which triggers the fallback.
+
+Android app (after `npm run build`; needs JDK 21 and the Android SDK):
+
+```bash
+cd android
+./gradlew assembleDebug    # app/build/outputs/apk/debug/app-debug.apk
+```
+
+Test the hand-off without a page: `adb shell am start -a android.intent.action.VIEW -d "acast://cast" --es req '{"url":"https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8","kind":"hls","title":"Test"}'`.
 
 Build settings (environment variables): `ACAST_VERSION` (default: `package.json`) and `ACAST_SITE_URL` (default: the GitHub Pages URL inside Actions, `http://localhost:8080/build/site` locally).
 
@@ -54,11 +77,13 @@ Build settings (environment variables): `ACAST_VERSION` (default: `package.json`
 
 | Workflow | Trigger | Result |
 |---|---|---|
-| `ci.yml` | push to `main`, pull requests | typecheck, build, extension uploaded as a workflow artifact |
-| `release.yml` | push to a `release/X.Y.Z` branch (version taken from the branch name; pushing again replaces the assets) | GitHub Release `vX.Y.Z` with `ua.pp.chds.acast-extension-X.Y.Z.zip` |
+| `ci.yml` | push to `main`, pull requests | typecheck, build; the extension and a debug APK uploaded as workflow artifacts |
+| `release.yml` | push to a `release/X.Y.Z` branch (version from the branch name; pushing again replaces the assets) | GitHub Release `vX.Y.Z` with `ua.pp.chds.acast-X.Y.Z.apk` and `ua.pp.chds.acast-extension-X.Y.Z.zip` |
 | `pages.yml` | push to `main` | `build/site` deployed to https://jncchds.github.io/ACast/ |
 
-One-time setup: **Settings → Pages → Source: GitHub Actions**. For a custom domain, set the repository variable `ACAST_SITE_URL`.
+Android signing uses the same secrets as your other apps: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` (also the key password) and `ANDROID_KEY_ALIAS`. Without them the release APK is signed with a debug key and named `-debug-signed`.
+
+One-time setup: **Settings → Pages → Source: GitHub Actions** (already done for jncchds/ACast). For a custom domain, set the repository variable `ACAST_SITE_URL`.
 
 ## Known limits of Tier 0
 - Streams the check marks yellow won't play: the TV can't send the site's cookies or Referer, and the server must allow cross-site reads (CORS). The plan is Tier 2, a WebRTC relay from the sender device, still with no proxy.

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ACast</string>
+    <string name="share_label">Cast with ACast</string>
+    <string name="url_hint">Search or type a web address</string>
+    <string name="cast_panel_cast">Cast to TV</string>
+    <string name="cast_panel_open_page">Open page</string>
+    <string name="cast_panel_dismiss">Dismiss</string>
+    <string name="cast_panel_from">from %1$s</string>
+    <string name="status_connecting">Choose a TV…</string>
+    <string name="status_casting">Casting to %1$s</string>
+    <string name="status_no_play_services">Casting needs Google Play services, which this device doesn\'t have.</string>
+    <string name="status_load_failed">The TV could not load this stream (%1$s).</string>
+    <string name="status_session_failed">Could not connect to the TV.</string>
+    <string name="status_no_app">No app can open this link.</string>
+</resources>
