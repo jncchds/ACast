@@ -1,6 +1,8 @@
 import { inspectHls } from './classify';
+import { diagnose, subtitleReadable } from './diagnose';
 import { nativeFetch } from './hooks';
-import type { CastRequest, HlsSegmentFormat } from './types';
+import { attachRemote, stoppedByUser } from './remote';
+import type { CastRequest, HlsSegmentFormat, Subtitle } from './types';
 
 const SDK_URL = 'https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1';
 
@@ -33,7 +35,12 @@ export function loadCastSdk(): Promise<void> {
       } catch {
         /* page's own handler */
       }
-      if (available) resolve();
+      if (available) {
+        // Rejoin a session started on another page of this site, so its controls come back.
+        // If the page uses Cast itself, its own settings must win until the user presses our button.
+        if (!prev) context();
+        resolve();
+      }
       else reject(new Error(`Cast is not available in this browser${reason ? ` (${reason})` : ''}.`));
     };
     const s = document.createElement('script');
@@ -57,16 +64,9 @@ function context(): cast.framework.CastContext {
       autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED,
     });
     configured = true;
+    attachRemote();
   }
   return ctx;
-}
-
-export function hasSession(): boolean {
-  try {
-    return sdkReady(window as CastWindow) && !!context().getCurrentSession();
-  } catch {
-    return false;
-  }
 }
 
 async function fetchText(url: string): Promise<string | null> {
@@ -89,6 +89,18 @@ export async function probeHlsFormat(url: string): Promise<HlsSegmentFormat | un
   if (!first) return undefined;
   const vText = await fetchText(first);
   return vText ? inspectHls(vText, first)?.segmentFormat : undefined;
+}
+
+/** The page's subtitle files that the TV can use without breaking playback. */
+async function usableSubtitles(req: CastRequest): Promise<Subtitle[]> {
+  if (!req.subtitles?.length) return [];
+  if (req.kind === 'progressive') {
+    // With subtitles the TV loads a plain file in CORS mode too, so a file without CORS would stop playing.
+    const d = await diagnose(req.url, req.kind);
+    if (d.verdict !== 'ok' || d.approximate) return [];
+  }
+  const readable = await Promise.all(req.subtitles.map((s) => subtitleReadable(s.url)));
+  return req.subtitles.filter((_, i) => readable[i]);
 }
 
 /**
@@ -116,7 +128,10 @@ export async function castMedia(req: CastRequest, onPlayback?: PlaybackReport): 
   if (!session) throw new Error('No Cast session.');
 
   // Probe only after the session exists, so the click's user activation is spent on requestSession().
-  const segFormat = req.kind === 'hls' ? req.hlsSegmentFormat ?? (await probeHlsFormat(req.url)) : undefined;
+  const [segFormat, subtitles] = await Promise.all([
+    req.kind === 'hls' ? req.hlsSegmentFormat ?? probeHlsFormat(req.url) : undefined,
+    usableSubtitles(req),
+  ]);
 
   const info = new chrome.cast.media.MediaInfo(req.url, req.contentType);
   info.streamType = req.isLive ? chrome.cast.media.StreamType.LIVE : chrome.cast.media.StreamType.BUFFERED;
@@ -137,7 +152,21 @@ export async function castMedia(req: CastRequest, onPlayback?: PlaybackReport): 
   if (req.poster) meta.images = [new chrome.cast.Image(req.poster)];
   info.metadata = meta;
 
+  if (subtitles.length) {
+    info.tracks = subtitles.map((s, i) => {
+      const t = new chrome.cast.media.Track(i + 1, chrome.cast.media.TrackType.TEXT);
+      t.trackContentId = s.url;
+      t.trackContentType = 'text/vtt';
+      t.subtype = chrome.cast.media.TextTrackType.SUBTITLES;
+      t.name = s.label;
+      if (s.language) t.language = s.language;
+      return t;
+    });
+  }
+
   const load = new chrome.cast.media.LoadRequest(info);
+  const active = subtitles.findIndex((s) => s.active);
+  if (active >= 0) load.activeTrackIds = [active + 1];
   load.autoplay = true;
   if (!req.isLive && req.currentTime > 1) load.currentTime = req.currentTime;
 
@@ -166,15 +195,22 @@ function watchPlayback(session: cast.framework.CastSession, report: PlaybackRepo
   const { PlayerState, IdleReason } = chrome.cast.media;
   let done = false;
   let sawBuffering = false;
-  const finish = (text: string, ok: boolean) => {
-    if (done) return;
+  const cleanUp = () => {
     done = true;
     clearTimeout(timer);
     media.removeUpdateListener(listener);
+  };
+  const finish = (text: string, ok: boolean) => {
+    if (done) return;
+    cleanUp();
     if (!ok) console.warn('[ACast] TV playback:', text, { playerState: media.playerState, idleReason: media.idleReason });
     report(text, ok);
   };
   const listener = (alive: boolean) => {
+    if (done) return;
+    // Stopped by the user or replaced by another video: nothing to report.
+    const { idleReason } = media;
+    if (idleReason === IdleReason.CANCELLED || idleReason === IdleReason.INTERRUPTED || (!alive && stoppedByUser())) return cleanUp();
     const state = media.playerState;
     if (state === PlayerState.PLAYING) return finish('Playing on the TV.', true);
     if (state === PlayerState.PAUSED) return finish('Loaded on the TV (paused).', true);

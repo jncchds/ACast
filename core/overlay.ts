@@ -27,8 +27,9 @@ button.cast[data-state="busy"] { animation: pulse 1s infinite; }
 button.cast[data-state="casting"] { color: #8ab4f8; opacity: 1; }
 button.cast[data-state="error"] { color: #f28b82; }
 @keyframes pulse { 50% { opacity: .35; } }
-.toasts { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-  display: flex; flex-direction: column; gap: 8px; align-items: center; max-width: min(92vw, 480px); }
+.dock { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.toasts { display: flex; flex-direction: column; gap: 8px; align-items: center; max-width: min(92vw, 480px); }
 .toast { pointer-events: auto; background: #202124; color: #e8eaed; font: 14px/1.4 system-ui, sans-serif;
   padding: 10px 14px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.4);
   display: flex; gap: 12px; align-items: center; }
@@ -47,6 +48,8 @@ export interface Overlay {
   attach(video: HTMLVideoElement): void;
   setState(video: HTMLVideoElement, state: ButtonState, title?: string): void;
   toast(text: string, actions?: ToastAction | ToastAction[], timeoutMs?: number): void;
+  /** Show an element at the bottom of the page, below the toasts. */
+  dock(element: HTMLElement): void;
   refresh(): void;
 }
 
@@ -54,7 +57,7 @@ export interface Overlay {
 export function createOverlay(onCast: (video: HTMLVideoElement) => void, onFirstVisible: () => void): Overlay {
   const host = document.createElement(`${APP_ID.replace(/\./g, '-')}-overlay`);
   const root = host.attachShadow({ mode: 'closed' });
-  root.innerHTML = `<style>${CSS}</style><div class="layer"><div class="toasts"></div></div>`;
+  root.innerHTML = `<style>${CSS}</style><div class="layer"><div class="dock"><div class="toasts"></div></div></div>`;
   const layer = root.querySelector('.layer') as HTMLDivElement;
   const toasts = root.querySelector('.toasts') as HTMLDivElement;
   const entries = new Map<HTMLVideoElement, Entry>();
@@ -180,6 +183,10 @@ export function createOverlay(onCast: (video: HTMLVideoElement) => void, onFirst
       el.appendChild(close);
       toasts.appendChild(el);
       if (timeoutMs > 0) setTimeout(() => el.remove(), timeoutMs);
+    },
+    dock(element) {
+      mount();
+      root.querySelector('.dock')!.append(element);
     },
     refresh,
   };

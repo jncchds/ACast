@@ -1,10 +1,12 @@
 import { isManifestKind } from './classify';
+import { createControls, type Controls } from './controls';
 import { watchVideos } from './detect';
 import { diagnose, VERDICT_LABEL, type Diagnosis } from './diagnose';
 import { openCastPage } from './fallback';
 import { GLOBAL_FLAG, MSG_TAG } from './ids';
 import { installNetworkHooks, watchResourceTiming } from './hooks';
 import { createOverlay, type Overlay } from './overlay';
+import type { TvState } from './remote';
 import { recordOutcome, report } from './report';
 import type { CastHost } from './hosts/types';
 import { webHost } from './hosts/web';
@@ -64,6 +66,39 @@ export function start(host: CastHost = webHost): void {
     report,
   });
 
+  // Controls for what the TV is playing. The Cast session lives in the top frame, so only that one shows them.
+  let controls: Controls | null = null;
+  let tvUrl: string | null = null;
+  let controlsHidden = false;
+  /** Streams the TV accepted but failed to play, with the reason; kept on the button until the next try. */
+  const failed = new Map<string, string>();
+
+  const showTv = (s: TvState | null) => {
+    const url = s?.url ?? null;
+    const changed = url !== tvUrl;
+    if (changed) {
+      tvUrl = url;
+      controlsHidden = false;
+    }
+    if (s && !controls) {
+      controls = createControls(host.remote!, () => {
+        controlsHidden = true;
+        controls?.update(null);
+      });
+      ensureOverlay().dock(controls.element);
+    }
+    controls?.update(controlsHidden ? null : s);
+    if (changed) updateStates(); // the rest changes every second while playing
+  };
+
+  /** Pressing Cast on the video the TV is already playing brings back its controls instead of starting over. */
+  const reopenControls = (url: string): boolean => {
+    if (!tvUrl || url !== tvUrl) return false;
+    controlsHidden = false;
+    showTv(host.remote?.state() ?? null);
+    return true;
+  };
+
   const updateStates = () => {
     if (!overlay) return;
     for (const v of videos) {
@@ -72,9 +107,18 @@ export function start(host: CastHost = webHost): void {
         overlay.setState(v, 'unknown', 'No stream URL found yet — start playback, then try again');
         continue;
       }
+      if (c.url === tvUrl) {
+        overlay.setState(v, 'casting', 'Playing on the TV. Click for the controls');
+        continue;
+      }
+      const failure = failed.get(c.url);
+      if (failure) {
+        overlay.setState(v, 'error', failure);
+        continue;
+      }
       overlay.setState(v, 'ready', `Cast to TV: ${c.url}`);
       void diagnose(c.url, c.kind).then((d) => {
-        if (candidateFor(v)?.url !== c.url) return; // candidate changed meanwhile
+        if (candidateFor(v)?.url !== c.url || c.url === tvUrl || failed.has(c.url)) return; // changed meanwhile
         overlay?.setState(v, isWarning(d) ? 'warn' : 'ready', `Cast to TV (${VERDICT_LABEL[d.verdict]}): ${d.detail}\n${c.url}`);
       });
     }
@@ -83,6 +127,7 @@ export function start(host: CastHost = webHost): void {
   const castHere = async (req: CastRequest, video?: HTMLVideoElement) => {
     const ov = ensureOverlay();
     if (video) ov.setState(video, 'busy');
+    failed.delete(req.url);
     let playback: { text: string; ok: boolean } | null = null;
     const showPlayback = () => {
       if (!playback) return;
@@ -94,6 +139,7 @@ export function start(host: CastHost = webHost): void {
     try {
       const status = await host.cast(req, (text, ok) => {
         playback = { text, ok };
+        if (!ok) failed.set(req.url, text);
         if (loaded) showPlayback(); // otherwise shown right after the "Casting to …" toast below
       });
       loaded = true;
@@ -146,6 +192,8 @@ export function start(host: CastHost = webHost): void {
       return;
     }
 
+    if (reopenControls(c.url)) return;
+
     // Several MediaSource players in one frame and the stream lengths don't tell them apart: ask once.
     const options = optionsFor(video);
     const mseCount = [...videos].filter((v) => v.isConnected && usesMse(v)).length;
@@ -183,6 +231,7 @@ export function start(host: CastHost = webHost): void {
     v.addEventListener('durationchange', updateStates);
   });
   onStoreChange(updateStates);
+  if (isTop) host.remote?.onChange(showTv);
 
   addEventListener('message', (ev: MessageEvent) => {
     const m = ev.data as BridgeMessage | undefined;
@@ -191,6 +240,7 @@ export function start(host: CastHost = webHost): void {
       // From our extension's isolated-world script (webRequest sniffing).
       addManifest(m.url, m.kind, 'webRequest');
     } else if (m.type === 'cast-request' && isTop && m.req && typeof m.req.url === 'string') {
+      if (reopenControls(m.req.url)) return;
       const ov = ensureOverlay();
       host.prepare?.();
       ov.toast(`Cast “${m.req.title}” from an embedded player?`, { label: 'Cast', onClick: () => void castHere(m.req) }, 20000);

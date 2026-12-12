@@ -48,6 +48,8 @@ export interface HlsInfo {
   variants: string[];
   /** Segment format (media playlists only). */
   segmentFormat?: HlsSegmentFormat;
+  /** Files the player needs besides the playlist: decryption key, init segment and one media segment (media playlists only). */
+  parts?: string[];
   /** Sum of segment lengths in seconds (complete media playlists only, i.e. not live). */
   duration?: number;
 }
@@ -95,7 +97,86 @@ export function inspectHls(text: string, baseUrl: string): HlsInfo | null {
       if (m) duration += Number(m[1]);
     }
   }
-  return { isMaster: false, variants: [], segmentFormat, duration };
+  // On-demand: the first segment. Live: the last one, because the first may expire while we look at it.
+  const segments = lines.filter((l) => l && !l.startsWith('#'));
+  const segment = duration === undefined ? segments.at(-1) : segments[0];
+  const key = lines.find((l) => l.startsWith('#EXT-X-KEY') && !l.includes('METHOD=NONE'));
+  const map = lines.find((l) => l.startsWith('#EXT-X-MAP'));
+  const parts = [key, map]
+    .map((l) => /URI="([^"]+)"/.exec(l ?? '')?.[1])
+    .concat(segment)
+    .filter((u): u is string => !!u)
+    .map(abs)
+    .filter((u) => /^https?:/i.test(u)); // skips data: and DRM (skd:) keys
+  return { isMaster: false, variants: [], segmentFormat, duration, parts };
+}
+
+/**
+ * URL of one media file of a DASH manifest: the init segment or the file of the first representation.
+ * Best effort; undefined when the manifest uses a form we don't read.
+ */
+export function dashPart(text: string, manifestUrl: string): string | undefined {
+  interface Level {
+    name: string;
+    base: string;
+    template?: string;
+  }
+  const decode = (s: string) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const attr = (tag: string, name: string) => {
+    const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag);
+    return m ? decode(m[1] ?? m[2]) : undefined;
+  };
+  const abs = (u: string, base: string) => {
+    try {
+      return new URL(u, base).href;
+    } catch {
+      return base;
+    }
+  };
+
+  // Walk the tags down to the end of the first <Representation>, inheriting BaseURL and SegmentTemplate.
+  const stack: Level[] = [{ name: '', base: manifestUrl }];
+  const baseSet = new Set<Level>(); // only the first BaseURL of a level counts
+  let representation = '';
+  let listInit: string | undefined;
+  const tags = /<!--[\s\S]*?-->|<(\/?)(?:[\w-]+:)?(\w+)((?:"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>([^<]*)/g;
+  for (let m = tags.exec(text); m; m = tags.exec(text)) {
+    const [, closing, name, attrs, empty, content] = m;
+    if (!name) continue;
+    const level = stack[stack.length - 1];
+    if (closing || (empty && name === 'Representation')) {
+      if (name === 'Representation') {
+        if (empty) representation = attrs;
+        if (listInit) return abs(listInit, level.base);
+        if (level.template) {
+          const path = level.template
+            .replace(/\$RepresentationID\$/g, attr(representation, 'id') ?? '')
+            .replace(/\$Bandwidth(?:%0(\d+)d)?\$/g, (_, w) => (attr(representation, 'bandwidth') ?? '').padStart(Number(w ?? 0), '0'))
+            .replace(/\$\$/g, '$');
+          return abs(path, level.base);
+        }
+        return level.base !== manifestUrl && !level.base.endsWith('/') ? level.base : undefined;
+      }
+      if (closing && level.name === name && stack.length > 1) stack.pop();
+      continue;
+    }
+    if (name === 'BaseURL') {
+      if (!baseSet.has(level) && content.trim()) {
+        baseSet.add(level);
+        level.base = abs(decode(content.trim()), level.base);
+      }
+    } else if (name === 'SegmentTemplate') {
+      level.template = attr(attrs, 'initialization') ?? level.template;
+    } else if (name === 'Initialization') {
+      listInit ??= attr(attrs, 'sourceURL');
+    }
+    if (name === 'Representation') representation = attrs;
+    // Only these levels carry inherited values; everything else is skipped as a flat list of tags.
+    if (!empty && /^(MPD|Period|AdaptationSet|Representation)$/.test(name)) {
+      stack.push({ name, base: level.base, template: level.template });
+    }
+  }
+  return undefined;
 }
 
 /** mediaPresentationDuration of a static (on-demand) DASH manifest, in seconds. */

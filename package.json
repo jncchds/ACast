@@ -1,6 +1,5 @@
 {
   "name": "ua.pp.chds.acast",
-  "version": "0.1.0",
   "private": true,
   "description": "Cast button for any web video: sends the media URL to Chromecast / Google TV without a proxy.",
   "type": "module",

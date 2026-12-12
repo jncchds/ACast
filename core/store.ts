@@ -1,5 +1,5 @@
 import { classifyUrl, contentTypeFor, dashDuration, inspectHls } from './classify';
-import type { Candidate, CandidateSource, CastRequest, MediaKind } from './types';
+import type { Candidate, CandidateSource, CastRequest, MediaKind, Subtitle } from './types';
 
 /**
  * Per-frame registry of manifest URLs seen on the network.
@@ -105,6 +105,20 @@ export function candidateFor(video: HTMLVideoElement): Candidate | null {
   return chosen.get(video) ?? optionsFor(video)[0] ?? null;
 }
 
+/** WebVTT files declared with `<track>`. Subtitles inside an HLS/DASH manifest are found by the TV itself. */
+function subtitlesOf(video: HTMLVideoElement): Subtitle[] | undefined {
+  const list = [...video.querySelectorAll('track')]
+    .filter((t) => (t.kind === 'subtitles' || t.kind === 'captions') && /^https?:/i.test(t.src))
+    .slice(0, 20)
+    .map((t) => ({
+      url: t.src,
+      label: t.label || t.srclang || 'Subtitles',
+      language: t.srclang || undefined,
+      active: t.track.mode === 'showing' || undefined,
+    }));
+  return list.length ? list : undefined;
+}
+
 export function buildRequest(video: HTMLVideoElement, c: Candidate): CastRequest {
   const isLive = video.duration === Infinity;
   return {
@@ -116,6 +130,7 @@ export function buildRequest(video: HTMLVideoElement, c: Candidate): CastRequest
     isLive,
     title: document.title || location.hostname,
     poster: video.poster || undefined,
+    subtitles: subtitlesOf(video),
     pageUrl: location.origin,
   };
 }

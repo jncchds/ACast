@@ -1,4 +1,4 @@
-import type { CastRequest } from './types';
+import type { CastRequest, Subtitle } from './types';
 
 /** URL of the ACast cast page on GitHub Pages for this request. The request travels in the #fragment, which is never sent to a server. */
 export function castPageUrl(req: CastRequest): string {
@@ -8,6 +8,19 @@ export function castPageUrl(req: CastRequest): string {
 /** Open the cast page in a new tab. Must run inside a click handler so the popup is allowed. */
 export function openCastPage(req: CastRequest): void {
   window.open(castPageUrl(req), '_blank', 'noopener');
+}
+
+function parseSubtitles(list: unknown): Subtitle[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  return list
+    .filter((s) => typeof s?.url === 'string' && /^https?:\/\//i.test(s.url))
+    .slice(0, 20)
+    .map((s) => ({
+      url: s.url,
+      label: typeof s.label === 'string' ? s.label.slice(0, 100) : 'Subtitles',
+      language: typeof s.language === 'string' ? s.language.slice(0, 35) : undefined,
+      active: s.active === true || undefined,
+    }));
 }
 
 /** Parse and validate a request from the cast page's fragment. */
@@ -26,6 +39,7 @@ export function parseCastRequest(hash: string): CastRequest | null {
       isLive: r.isLive === true,
       title: typeof r.title === 'string' ? r.title.slice(0, 300) : 'Video',
       poster: r.poster,
+      subtitles: parseSubtitles(r.subtitles),
       pageUrl: typeof r.pageUrl === 'string' ? r.pageUrl : undefined,
     };
   } catch {
