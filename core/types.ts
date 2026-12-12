@@ -18,6 +18,15 @@ export interface Candidate {
   seenAt: number;
 }
 
+/** A WebVTT file the page offers with the video (`<track>`). */
+export interface Subtitle {
+  url: string;
+  label: string;
+  language?: string;
+  /** Shown on the page right now, so switch it on on the TV too. */
+  active?: boolean;
+}
+
 /** Everything the sender needs to start playback on the TV. */
 export interface CastRequest {
   url: string;
@@ -28,6 +37,7 @@ export interface CastRequest {
   isLive: boolean;
   title: string;
   poster?: string;
+  subtitles?: Subtitle[];
   /** Origin of the page the video came from (for the compatibility report). */
   pageUrl?: string;
 }

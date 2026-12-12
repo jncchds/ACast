@@ -1,3 +1,4 @@
+import type { TvRemote } from '../remote';
 import type { PlaybackReport } from '../sender';
 import type { CastRequest } from '../types';
 
@@ -11,6 +12,8 @@ export interface CastHost {
    * Hosts that can follow the TV's media status call onPlayback once it starts or fails.
    */
   cast(req: CastRequest, onPlayback?: PlaybackReport): Promise<string>;
+  /** Playback controls, for hosts that can drive the TV from the page. */
+  remote?: TvRemote;
   /** true when every frame can cast by itself, so iframes don't hand the request to the top frame. */
   castsInAnyFrame?: boolean;
 }

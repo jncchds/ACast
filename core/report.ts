@@ -35,7 +35,7 @@ async function rowFor(req: CastRequest, outcome: string, at: Date): Promise<stri
     outcome,
     '',
   ];
-  return `| ${cells.map((c) => c.replace(/\|/g, '\|')).join(' | ')} |`;
+  return `| ${cells.map((c) => c.replace(/\|/g, '\\|')).join(' | ')} |`;
 }
 
 /** Markdown rows for every cast attempt on this page; paste them into COMPAT.md. */

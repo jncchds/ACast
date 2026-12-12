@@ -1,3 +1,4 @@
+import { dashPart, inspectHls } from './classify';
 import { nativeFetch } from './hooks';
 import type { MediaKind } from './types';
 
@@ -29,11 +30,13 @@ export interface Diagnosis {
 
 interface ProbeResult {
   status?: number;
-  head?: string;
+  body?: string;
   error?: string;
 }
 
 const PROBE_TIMEOUT = 8000;
+/** Enough of a manifest to find its first segment. */
+const MAX_BODY = 1024 * 1024;
 
 const SANDBOX_SRC = `<!doctype html><script>
 addEventListener('message', async (e) => {
@@ -42,7 +45,7 @@ addEventListener('message', async (e) => {
   let r;
   try {
     const res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: ac.signal });
-    r = { id, status: res.status, head: readBody ? (await res.text()).slice(0, 256) : '' };
+    r = { id, status: res.status, body: readBody ? (await res.text()).slice(0, ${MAX_BODY}) : '' };
     ac.abort();
   } catch (err) {
     r = { id, error: String(err && err.name || err) };
@@ -110,9 +113,9 @@ async function pageProbe(url: string, withCredentials: boolean, readBody: boolea
       cache: 'no-store',
       signal: ac.signal,
     });
-    const head = readBody ? (await res.text()).slice(0, 256) : '';
+    const body = readBody ? (await res.text()).slice(0, MAX_BODY) : '';
     ac.abort();
-    return { status: res.status, head };
+    return { status: res.status, body };
   } catch (e) {
     return { error: (e as Error)?.name || String(e) };
   } finally {
@@ -120,29 +123,33 @@ async function pageProbe(url: string, withCredentials: boolean, readBody: boolea
   }
 }
 
-function looksLike(kind: MediaKind, head: string | undefined): boolean {
-  if (kind === 'progressive') return true;
-  const h = (head ?? '').trimStart();
-  return kind === 'hls' ? h.startsWith('#EXTM3U') : /<MPD[\s>]/i.test(h) || h.startsWith('<?xml');
+/** What we fetch: a manifest, a file that belongs to one, or a plain video file. */
+type Target = MediaKind | 'part';
+
+function looksLike(target: Target, body: string | undefined): boolean {
+  if (target === 'progressive' || target === 'part') return true;
+  const b = (body ?? '').trimStart();
+  return target === 'hls' ? b.startsWith('#EXTM3U') : /<MPD[\s>]/i.test(b.slice(0, 4096)) || b.startsWith('<?xml');
 }
 
-const good = (kind: MediaKind, r: ProbeResult | null) =>
-  !!r && r.status !== undefined && r.status >= 200 && r.status < 300 && looksLike(kind, r.head);
+const good = (target: Target, r: ProbeResult | null) =>
+  !!r && r.status !== undefined && r.status >= 200 && r.status < 300 && looksLike(target, r.body);
 
-async function run(url: string, kind: MediaKind): Promise<Diagnosis> {
-  const readBody = kind !== 'progressive';
+/** Can the TV fetch this one URL? `body` is the manifest text when it can. */
+async function check(url: string, target: Target): Promise<Diagnosis & { body?: string }> {
+  const readBody = target === 'hls' || target === 'dash';
   let tv = await sandboxProbe(url, readBody);
   const approximate = tv === null;
   // Without the sandbox, the best stand-in is the page itself without cookies/Referer (same origin, so CORS is not tested).
   tv ??= await pageProbe(url, false, readBody);
 
-  if (good(kind, tv)) {
-    return { verdict: 'ok', detail: 'The TV should be able to load this stream directly.', approximate };
+  if (good(target, tv)) {
+    return { verdict: 'ok', detail: 'The TV should be able to load this stream directly.', approximate, body: tv.body };
   }
 
   if (tv.error) {
     // Cross-site read failed: CORS or network.
-    if (kind === 'progressive') {
+    if (target === 'progressive') {
       return {
         verdict: 'unverified',
         detail: 'The file is not readable cross-site, but the TV plays plain files without CORS, so it may still work.',
@@ -150,11 +157,11 @@ async function run(url: string, kind: MediaKind): Promise<Diagnosis> {
       };
     }
     const anon = await pageProbe(url, false, readBody);
-    if (good(kind, anon)) {
+    if (good(target, anon)) {
       return { verdict: 'cors-locked', detail: 'The server only lets this site read the stream (CORS). The TV will be refused.', approximate };
     }
     const creds = await pageProbe(url, true, readBody);
-    if (good(kind, creds)) {
+    if (good(target, creds)) {
       return { verdict: 'needs-auth', detail: 'The stream needs this site’s cookies or Referer and is CORS-locked. The TV will be refused.', approximate };
     }
     return { verdict: 'error', detail: `The stream could not be fetched (${creds.error ?? `HTTP ${creds.status}`}).`, approximate };
@@ -162,7 +169,7 @@ async function run(url: string, kind: MediaKind): Promise<Diagnosis> {
 
   // Reachable cross-site but refused (401/403/…) or not a manifest (e.g. an HTML login page).
   const creds = await pageProbe(url, true, readBody);
-  if (good(kind, creds)) {
+  if (good(target, creds)) {
     return {
       verdict: 'needs-auth',
       detail: `Without cookies/Referer the server answers HTTP ${tv.status}; with them it works. The TV will be refused.`,
@@ -170,6 +177,40 @@ async function run(url: string, kind: MediaKind): Promise<Diagnosis> {
     };
   }
   return { verdict: 'error', detail: `The server answers HTTP ${creds.status ?? tv.status} even for this page.`, approximate };
+}
+
+async function run(url: string, kind: MediaKind): Promise<Diagnosis> {
+  const { body, ...manifest } = await check(url, kind);
+  if (manifest.verdict !== 'ok' || kind === 'progressive') return manifest;
+
+  // The manifest is fine; its quality levels and segments may live elsewhere or be protected separately.
+  let parts: string[] = [];
+  if (kind === 'dash') {
+    const part = dashPart(body ?? '', url);
+    if (part) parts = [part];
+  } else {
+    let info = inspectHls(body ?? '', url);
+    const variant = info?.isMaster ? info.variants[0] : undefined;
+    if (variant) {
+      const { body: text, ...v } = await check(variant, 'hls');
+      if (v.verdict === 'cors-locked' || v.verdict === 'needs-auth') return inside(v, 'a playlist inside it is not');
+      info = text ? inspectHls(text, variant) : null;
+    }
+    parts = info?.parts ?? [];
+  }
+  for (const d of await Promise.all(parts.map((p) => check(p, 'part')))) {
+    if (d.verdict === 'cors-locked' || d.verdict === 'needs-auth') return inside(d, 'its video segments are not');
+    // 'error': not even this page can fetch it (expired, single-use link, …), so it says nothing about the TV.
+  }
+  return manifest;
+}
+
+const inside = (d: Diagnosis, what: string): Diagnosis => ({ ...d, detail: `The main playlist is open, but ${what}. ${d.detail}` });
+
+/** Can the TV read this subtitle file? It needs CORS, like a manifest. */
+export async function subtitleReadable(url: string): Promise<boolean> {
+  const r = (await sandboxProbe(url, true)) ?? (await pageProbe(url, false, true));
+  return r.status !== undefined && r.status >= 200 && r.status < 300 && /^\uFEFF?WEBVTT/.test(r.body ?? '');
 }
 
 const cache = new Map<string, Promise<Diagnosis>>();

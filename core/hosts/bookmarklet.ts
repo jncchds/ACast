@@ -10,11 +10,12 @@ const isAndroid = /Android/i.test(navigator.userAgent);
  * Elsewhere, cast with the web SDK like the extension does.
  */
 export const bookmarkletHost: CastHost = {
+  remote: isAndroid ? undefined : webHost.remote,
   prepare() {
     if (!isAndroid) webHost.prepare?.();
   },
-  async cast(req) {
-    if (!isAndroid) return webHost.cast(req);
+  async cast(req, onPlayback) {
+    if (!isAndroid) return webHost.cast(req, onPlayback);
     location.href = appIntentUrl(req);
     return 'Opening ACast…';
   },

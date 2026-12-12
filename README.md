@@ -30,6 +30,7 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 
   Hover the button for details.
 - If a site blocks Google's Cast library (Content Security Policy), ACast offers to open the **ACast cast page** on GitHub Pages and cast from there. The request travels in the URL `#fragment`, which is never sent to a server.
+- While the TV plays, a panel at the bottom of the page has pause, seek, subtitles, mute and stop. If you hide it, the cast button brings it back.
 - Log each site in [COMPAT.md](COMPAT.md). After casting, run `await __ua_pp_chds_acast.report()` in DevTools on that page, or copy the `[ACast] compat row` line from the console.
 - `await __ua_pp_chds_acast.candidates()` shows what every video on the page would cast and why.
 
@@ -39,9 +40,10 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 |---|---|---|
 | Network hooks | `core/hooks.ts` | Wraps `fetch`/XHR in the page and reads Resource Timing to catch HLS (`.m3u8`) and DASH (`.mpd`) manifests, because MediaSource players only expose a `blob:` URL |
 | Store | `core/store.ts` | Remembers manifests per frame, drops variant playlists that a master already lists, and picks the URL for a given `<video>`. If one frame has several MediaSource players, the user picks once |
-| Check | `core/diagnose.ts` | Fetches the stream the way the TV will (opaque origin, no cookies, no Referer) from a sandboxed iframe, then retries with the site's cookies to explain a failure |
+| Check | `core/diagnose.ts` | Fetches the stream the way the TV will (opaque origin, no cookies, no Referer) from a sandboxed iframe, including the first quality level, its key and one segment, then retries with the site's cookies to explain a failure |
 | Overlay | `core/overlay.ts` | Cast buttons and toasts in a closed Shadow DOM, positioned over each video (works in fullscreen) |
 | Sender | `core/sender.ts` | Injects the Cast Web Sender SDK, opens the device picker, detects the HLS segment format, and sends `LOAD` with the current time, title and poster |
+| Controls | `core/remote.ts`, `core/controls.ts` | Follows and drives the TV through the Cast session; the panel is shared by the overlay and the cast page. The Android app uses its own media notification instead |
 | Fallback | `core/fallback.ts`, `docs/src/cast-page.ts` | The cast page on GitHub Pages, for sites that block the SDK |
 | Hosts | `core/hosts/` | Where a cast goes: `web` (Cast Web SDK), `android` (the app, via a `WebMessageListener` bridge), `bookmarklet` (app intent on Android, web SDK elsewhere) |
 | Extension | `extension/` | MV3: `page.js` runs in the page (MAIN world); `background.js` sniffs manifests with `webRequest` and relays them through `isolated.js` |
@@ -87,6 +89,7 @@ One-time setup: **Settings → Pages → Source: GitHub Actions** (already done 
 
 ## Known limits of Tier 0
 - Streams the check marks yellow won't play: the TV can't send the site's cookies or Referer, and the server must allow cross-site reads (CORS). The plan is Tier 2, a WebRTC relay from the sender device, still with no proxy.
-- The check tests the manifest only, not the segments (usually the same CDN). It can't verify plain MP4 files that block cross-site reads ("probably OK"), and Chrome's local-network protection makes it unreliable for streams on `localhost` or the LAN.
+- The check samples one quality level and one segment. It can't verify plain MP4 files that block cross-site reads ("probably OK"), and Chrome's local-network protection makes it unreliable for streams on `localhost` or the LAN.
+- Subtitles: the panel lists those inside the HLS/DASH manifest and WebVTT files from `<track>` elements. Subtitles a player loads with its own script are not picked up, the files need CORS, and an MP4 without CORS is sent without subtitles because it would stop playing. The Android app does not send `<track>` subtitles yet.
 - DRM streams (Netflix and similar) are out of scope.
 - Chrome Web Store policy on injecting a remote SDK into pages still needs checking before publishing there. Releases are for loading unpacked.
