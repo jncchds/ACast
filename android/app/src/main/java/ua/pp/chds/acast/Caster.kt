@@ -25,7 +25,10 @@ class Caster(private val context: Context, private val routeButton: MediaRouteBu
     private var pending: Pair<CastRequest, (Result<String>) -> Unit>? = null
 
     private val listener = object : SessionManagerListener<CastSession> {
-        override fun onSessionStarted(session: CastSession, sessionId: String) = flush(session)
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            Dlna.target = null // the user just picked a Chromecast instead
+            flush(session)
+        }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = flush(session)
         override fun onSessionStartFailed(session: CastSession, error: Int) {
             pending?.second?.invoke(Result.failure(Exception(context.getString(R.string.status_session_failed))))
@@ -40,6 +43,7 @@ class Caster(private val context: Context, private val routeButton: MediaRouteBu
     }
 
     val isAvailable get() = castContext != null
+    val isConnected get() = castContext?.sessionManager?.currentCastSession?.isConnected == true
 
     fun start() {
         castContext?.sessionManager?.addSessionManagerListener(listener, CastSession::class.java)
