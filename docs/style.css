@@ -31,3 +31,10 @@ textarea { width: 100%; font: 12px/1.4 ui-monospace, monospace; background: var(
   border: 1px solid var(--muted); border-radius: 8px; padding: 8px; }
 ol { padding-left: 1.2em; }
 li { margin: 6px 0; }
+a.button { font-weight: 600; padding: 10px 18px; border-radius: 20px; background: var(--accent); color: var(--bg); text-decoration: none; }
+input { font: 600 20px system-ui, sans-serif; padding: 8px 14px; width: 11em; border-radius: 20px; border: 1px solid var(--muted);
+  background: var(--bg); color: var(--fg); }
+#screen section { margin: 12px 0; }
+#scan:not([hidden]) { display: flex; flex-wrap: wrap; gap: 20px; align-items: center; }
+#scan > div:last-child { flex: 1 1 260px; }
+#qr svg { display: block; width: min(45vh, 76vw); height: auto; background: #fff; border-radius: 8px; }

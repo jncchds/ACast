@@ -40,6 +40,8 @@ export interface CastRequest {
   subtitles?: Subtitle[];
   /** Origin of the page the video came from (for the compatibility report). */
   pageUrl?: string;
+  /** The TV can't fetch this by itself, so the Android app has to pass it on. Unset = not checked. */
+  relay?: boolean;
 }
 
 /** Messages exchanged between frames and between extension worlds via window.postMessage. */

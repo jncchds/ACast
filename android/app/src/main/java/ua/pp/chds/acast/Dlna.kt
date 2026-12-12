@@ -3,24 +3,30 @@ package ua.pp.chds.acast
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.net.URL
 import java.util.concurrent.Executors
 
 /**
  * Plays videos on DLNA (UPnP) TVs. Lives as long as the app's process, so it survives activity changes.
  * Call it from the main thread; callbacks arrive there too.
  */
-object Dlna {
-    data class State(
-        val device: DlnaDevice,
-        val title: String,
-        val transport: DlnaClient.Transport,
-        val time: Int,
-        val duration: Int,
-    )
-
+object Dlna : TvControls {
     private class Playback(val device: DlnaDevice, val req: CastRequest) {
         val client = DlnaClient(device)
-        val startedAt = SystemClock.elapsedRealtime()
+        val host: String? = runCatching { URL(device.controlUrl).host }.getOrNull()
+        var startedAt = SystemClock.elapsedRealtime()
+
+        /** Set when the TV gets the stream from the phone. */
+        @Volatile
+        var session: Relay.Session? = null
+
+        /** Set when an HLS stream is sent as one file. The TV can't jump in it, so jumping means starting it anew. */
+        @Volatile
+        var joined: Relay.Joined? = null
+
+        /** Where in the video the joined file starts. */
+        @Volatile
+        var offset = 0.0
         var played = false
         var stoppedPolls = 0
         var failedPolls = 0
@@ -41,13 +47,13 @@ object Dlna {
     var target: DlnaDevice? = null
 
     private var playback: Playback? = null
-    var state: State? = null
+    var state: TvState? = null
         private set
 
     /** The visible activity: told about new TVs, playback changes and problems worth a message. */
     interface Listener {
         fun onDevices()
-        fun onState(state: State?)
+        fun onState(state: TvState?)
         fun onProblem(problem: Problem, device: DlnaDevice)
     }
 
@@ -80,13 +86,13 @@ object Dlna {
 
     /** Start a video on the TV. [done] reports whether the TV accepted it; what happens next arrives in the listener. */
     fun play(device: DlnaDevice, req: CastRequest, done: (Result<Unit>) -> Unit) {
+        playback?.let(::release)
         val p = Playback(device, req)
         playback = p
         target = device
-        update(State(device, req.title, DlnaClient.Transport.BUSY, 0, 0))
-        // TVs know HLS by its registered name, not the one Chromecast uses.
-        val type = if (req.kind == "hls") "application/vnd.apple.mpegurl" else req.contentType
-        run({ p.client.open(req.url, type, req.title) }) { result ->
+        update(TvState(device, req.title, Transport.BUSY, 0, 0))
+        run({ open(p) }) { result ->
+            if (playback !== p) release(p) // replaced or stopped before the relay was set up
             if (playback === p && result.isFailure) {
                 clear()
                 if (result.exceptionOrNull() !is DlnaError) {
@@ -99,32 +105,69 @@ object Dlna {
         }
     }
 
-    fun playPause() {
+    /** Network thread. Through the phone unless it's a plain file the TV can surely get: few DLNA TVs do https or HLS. */
+    private fun open(p: Playback) {
+        val req = p.req
+        val direct = req.kind == "progressive" && req.url.startsWith("http://", ignoreCase = true) && !PhoneRelay.isNeeded(req)
+        if (direct) return p.client.open(req.url, req.contentType, req.title)
+        val session = PhoneRelay.publish(req).also { p.session = it }
+        val joined = runCatching { PhoneRelay.planJoined(session) }.getOrNull()
+        p.joined = joined
+        if (joined != null) {
+            openJoined(p, joined, if (req.isLive) 0.0 else req.currentTime)
+        } else {
+            // TVs know HLS by its registered name, not the one Chromecast uses.
+            val type = if (req.kind == "hls") "application/vnd.apple.mpegurl" else req.contentType
+            p.client.open(PhoneRelay.address(session.path, p.host), type, req.title)
+        }
+    }
+
+    private fun openJoined(p: Playback, joined: Relay.Joined, from: Double) {
+        p.offset = joined.startOf(from)
+        p.client.open(PhoneRelay.address(joined.path(p.session!!, p.offset), p.host), joined.contentType, p.req.title)
+    }
+
+    override fun playPause() {
         val p = playback ?: return
-        val pause = state?.transport == DlnaClient.Transport.PLAYING
+        val pause = state?.transport == Transport.PLAYING
         run({ if (pause) p.client.pause() else p.client.play() }) { pollSoon() }
     }
 
-    fun seek(seconds: Int) {
+    override fun seek(seconds: Int) {
         val p = playback ?: return
         state?.let { update(it.copy(time = seconds)) }
-        run({ p.client.seek(seconds) }) { pollSoon() }
+        val joined = p.joined
+        if (joined == null) {
+            run({ p.client.seek(seconds) }) { pollSoon() }
+            return
+        }
+        // To the poll this looks like a new start.
+        p.played = false
+        p.stoppedPolls = 0
+        p.startedAt = SystemClock.elapsedRealtime()
+        run({ openJoined(p, joined, seconds.toDouble()) }) { pollSoon() }
     }
 
     /** Stop the video and forget the TV, so the next video asks where to play. */
-    fun stop() {
+    override fun stop() {
         val p = playback ?: return
         target = null
         clear()
         run({ p.client.stop() }) {}
     }
 
+    private fun release(p: Playback) {
+        p.session?.let(PhoneRelay::release)
+        p.session = null
+    }
+
     private fun clear() {
+        playback?.let(::release)
         playback = null
         update(null)
     }
 
-    private fun update(new: State?) {
+    private fun update(new: TvState?) {
         state = new
         listener?.onState(new)
     }
@@ -160,15 +203,15 @@ object Dlna {
         if (listener != null) main.postDelayed(poll, POLL_MS)
     }
 
-    private fun onPolled(p: Playback, transport: DlnaClient.Transport, position: DlnaClient.Position?) {
+    private fun onPolled(p: Playback, transport: Transport, position: DlnaClient.Position?) {
         p.failedPolls = 0
-        if (transport == DlnaClient.Transport.PLAYING && !p.played) {
+        if (transport == Transport.PLAYING && !p.played) {
             p.played = true
             // Most TVs can only jump once they are playing.
             val from = p.req.currentTime.toInt()
-            if (from > 1 && !p.req.isLive) run({ p.client.seek(from) }) {}
+            if (from > 1 && !p.req.isLive && p.joined == null) run({ p.client.seek(from) }) {}
         }
-        if (transport == DlnaClient.Transport.STOPPED) {
+        if (transport == Transport.STOPPED) {
             p.stoppedPolls++
             if (p.played) {
                 if (p.stoppedPolls >= 2) clear() // the end, or stopped with the TV's remote
@@ -182,9 +225,12 @@ object Dlna {
         } else {
             p.stoppedPolls = 0
         }
-        val shown = if (transport == DlnaClient.Transport.STOPPED) DlnaClient.Transport.BUSY else transport
+        val shown = if (transport == Transport.STOPPED) Transport.BUSY else transport
         val old = state
-        update(State(p.device, p.req.title, shown, position?.time ?: old?.time ?: 0, position?.duration ?: old?.duration ?: 0))
+        val joined = p.joined
+        val time = position?.time?.let { if (joined == null) it else it + p.offset.toInt() }
+        val duration = joined?.duration?.toInt() ?: position?.duration
+        update(TvState(p.device, p.req.title, shown, time ?: old?.time ?: 0, duration ?: old?.duration ?: 0))
     }
 
     private fun onPollFailed(p: Playback) {

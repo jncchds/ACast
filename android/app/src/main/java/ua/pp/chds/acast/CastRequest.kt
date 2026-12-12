@@ -19,6 +19,8 @@ data class CastRequest(
     val title: String,
     val poster: String?,
     val pageUrl: String?,
+    /** The page found that the TV can't fetch this by itself; null = not checked. */
+    val relay: Boolean? = null,
 ) {
     fun toMediaInfo(): MediaInfo {
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MOVIE).apply {
@@ -62,6 +64,7 @@ data class CastRequest(
                 title = o.optString("title").take(300).ifBlank { Uri.parse(url).host ?: "Video" },
                 poster = poster,
                 pageUrl = o.optString("pageUrl").takeIf { HTTP.containsMatchIn(it) },
+                relay = if (o.has("relay")) o.optBoolean("relay") else null,
             )
         }
 

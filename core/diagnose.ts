@@ -213,6 +213,9 @@ export async function subtitleReadable(url: string): Promise<boolean> {
   return r.status !== undefined && r.status >= 200 && r.status < 300 && /^\uFEFF?WEBVTT/.test(r.body ?? '');
 }
 
+/** The TV will probably be refused. */
+export const isBlocked = (d: Diagnosis) => d.verdict === 'cors-locked' || d.verdict === 'needs-auth' || d.verdict === 'error';
+
 const cache = new Map<string, Promise<Diagnosis>>();
 
 /** Diagnose once per URL. */

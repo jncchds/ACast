@@ -19,6 +19,8 @@ android {
         targetSdk = 36
         versionCode = acastBuild
         versionName = acastVersion
+        // The page to open on another screen; the same site serves it (docs/tv.html).
+        buildConfigField("String", "TV_PAGE", "\"${(findProperty("acastTvPage") as String?) ?: "https://jncchds.github.io/ACast/tv.html"}\"")
         buildConfigField("String", "START_URL", "\"${(findProperty("acastStartUrl") as String?) ?: "https://jncchds.github.io/ACast/"}\"")
     }
 
@@ -71,4 +73,5 @@ dependencies {
     implementation("androidx.webkit:webkit:1.14.0")
     implementation("androidx.mediarouter:mediarouter:1.8.1")
     implementation("com.google.android.gms:play-services-cast-framework:22.1.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
