@@ -1,3 +1,4 @@
+import { diagnose, isBlocked } from '../diagnose';
 import { addManifest } from '../store';
 import { probeHlsFormat } from '../sender';
 import type { CastRequest } from '../types';
@@ -42,10 +43,14 @@ if (port) {
 
 export const androidHost: CastHost = {
   castsInAnyFrame: true,
+  relays: true,
   async cast(req: CastRequest) {
     if (!port) throw new Error('ACast app bridge is missing.');
     // The native side has no page context, so resolve the HLS segment format here (best effort).
     if (req.kind === 'hls' && !req.hlsSegmentFormat) req = { ...req, hlsSegmentFormat: await probeHlsFormat(req.url) };
+    // Usually known already from coloring the button. If not, let the app find out.
+    const diagnosis = await Promise.race([diagnose(req.url, req.kind), new Promise<null>((r) => setTimeout(r, 3000, null))]);
+    if (diagnosis) req = { ...req, relay: isBlocked(diagnosis) };
     const id = ++seq;
     return new Promise<string>((resolve, reject) => {
       pending.set(id, { resolve, reject });

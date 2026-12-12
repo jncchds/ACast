@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ACast</title>
+<link rel="icon" href="data:,">
+<style>
+html, body { margin: 0; height: 100%; background: #000; color: #e8eaed; font: 24px/1.4 sans-serif; overflow: hidden; }
+video { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000; }
+#info { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center; background: #121212; }
+#info[hidden], #start[hidden], video[hidden] { display: none; }
+h1 { margin: 0 0 8px; font-size: 1.6em; }
+p { margin: 0 1em; color: #9aa0a6; }
+#start { position: absolute; left: 50%; bottom: 12%; transform: translateX(-50%); font: inherit; font-weight: 600;
+  padding: 14px 36px; border: 4px solid #fff; border-radius: 40px; background: #8ab4f8; color: #121212; cursor: pointer; }
+</style>
+</head>
+<body>
+<video id="video" controls playsinline hidden></video>
+<div id="info"><h1 id="title">ACast</h1><p id="status" role="status">Connecting to the phone…</p></div>
+<button id="start" type="button" hidden>Press OK to play</button>
+<script src="receiver.js"></script>
+</body>
+</html>

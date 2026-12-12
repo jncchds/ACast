@@ -16,4 +16,6 @@ export interface CastHost {
   remote?: TvRemote;
   /** true when every frame can cast by itself, so iframes don't hand the request to the top frame. */
   castsInAnyFrame?: boolean;
+  /** true when the host can fetch streams for the TV, so a stream the TV can't reach is no problem. */
+  relays?: boolean;
 }

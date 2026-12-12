@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ACast TV page</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Play on this screen</h1>
+  <section id="app" hidden>
+    <h2>Connect this phone to the screen</h2>
+    <p>Open the ACast app to play videos on the screen whose code you scanned.</p>
+    <div class="actions"><a id="open" class="button">Open ACast</a></div>
+  </section>
+  <div id="screen">
+    <section id="last" hidden>
+      <div class="actions"><button id="again" type="button" class="primary">Connect to the last phone</button></div>
+    </section>
+    <section id="scan" hidden>
+      <div id="qr"></div>
+      <div>
+        <h2>Scan with the ACast app</h2>
+        <p>On your phone: ACast → Menu → <b>Play on another screen</b> → <b>Scan QR code</b>. Both devices must be on the same Wi-Fi.</p>
+      </div>
+    </section>
+    <section>
+      <h2>Type the number the app shows</h2>
+      <form id="form" class="actions">
+        <input id="code" inputmode="numeric" autocomplete="off" aria-label="Number from the app" placeholder="123 456">
+        <button type="submit">Connect</button>
+      </form>
+      <p id="status" role="status"></p>
+    </section>
+  </div>
+</main>
+<script src="tv.js"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 // Builds two self-contained outputs:
 //   build/extension/  unpacked MV3 extension (zipped by the release workflow)
 //   build/site/       GitHub Pages site: landing, test page, fallback cast page, bookmarklet
-//   build/android-assets/  script the Android app injects into pages (bundled into the APK)
+//   build/android-assets/  script the Android app injects into pages and the receiver page it serves (bundled into the APK)
 //
 // Environment:
 //   ACAST_VERSION   version to stamp (default: the VERSION file); a "v" prefix and "-suffix" are handled
@@ -61,6 +61,15 @@ const android = {
   minify: !watch,
 };
 
+/** The pages for other screens: the one the app serves, and the one on the site that leads there. TV browsers are old, so compile for those. */
+const screens = {
+  ...common,
+  target: 'es2015',
+  entryPoints: { 'android-assets/receiver': 'android/js/receiver.ts', 'site/tv': 'docs/src/tv-page.ts' },
+  outdir: out,
+  minify: !watch,
+};
+
 /** The bookmarklet is a javascript: URL, written into bookmarklet.html. */
 async function writeBookmarklet() {
   const src = await readFile(join(root, 'docs/src/loader.js'), 'utf8');
@@ -88,13 +97,14 @@ await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'extension'), { recursive: true });
 await mkdir(join(out, 'site'), { recursive: true });
 await mkdir(join(out, 'android-assets'), { recursive: true });
+await cp(join(root, 'android/js/receiver.html'), join(out, 'android-assets/receiver.html'));
 await writeManifest();
 await copyStatic();
 await writeBookmarklet();
 
 if (watch) {
-  for (const o of [extension, site, android]) await (await esbuild.context(o)).watch();
+  for (const o of [extension, site, android, screens]) await (await esbuild.context(o)).watch();
 } else {
-  await Promise.all([esbuild.build(extension), esbuild.build(site), esbuild.build(android)]);
+  await Promise.all([esbuild.build(extension), esbuild.build(site), esbuild.build(android), esbuild.build(screens)]);
   console.log(`ACast ${fullVersion} → build/ (site: ${define.__ACAST_SITE_URL__})`);
 }

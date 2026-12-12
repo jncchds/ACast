@@ -1,8 +1,8 @@
 # ACast (`ua.pp.chds.acast`)
 
-Adds a **Cast** button to the corner of web videos and plays them on **Chromecast / Google TV**, without a proxy.
+Adds a **Cast** button to the corner of web videos and plays them on **Chromecast / Google TV**. The Android app also plays on DLNA TVs and on any screen with a browser.
 
-Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether the TV can fetch it, and sends it to Google's Default Media Receiver. It comes in three forms:
+Status: **proof of concept**. It finds the stream URL, checks whether the TV can fetch it, and sends it to Google's Default Media Receiver. When the TV can't fetch it, the Android app passes the stream on over the Wi-Fi, without re-encoding; the extension and bookmarklet can't. It comes in three forms:
 
 | | Where | How it casts |
 |---|---|---|
@@ -12,7 +12,9 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 
 ## Install
 
-**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. If a DLNA (UPnP) TV is on the same Wi-Fi, the app asks where to play; **Menu → DLNA TVs** picks one in advance. **Menu → Desktop site** switches between a site's desktop and mobile versions. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
+**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. If a DLNA (UPnP) TV is on the same Wi-Fi, the app asks where to play; **Menu → Where to play** picks one in advance. **Menu → Desktop site** switches between a site's desktop and mobile versions. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
+
+**Another screen (TV browser, computer, tablet):** open https://jncchds.github.io/ACast/tv.html on it, then in the Android app choose **Menu → Play on another screen** and scan the QR code, or type the app's number on the page. Both devices must be on the same Wi-Fi. A screen left open reconnects when the app opens.
 
 **Bookmarklet:** open https://jncchds.github.io/ACast/bookmarklet.html and follow the steps.
 
@@ -25,7 +27,7 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 
 - Each video gets a cast button in its top-right corner. Its color is ACast's prediction of whether the TV can fetch the stream on its own:
   - **white:** should work
-  - **yellow:** CORS-locked to the site, or needs the site's cookies/Referer, so the TV will be refused
+  - **yellow:** CORS-locked to the site, or needs the site's cookies/Referer, so the TV will be refused (stays white in the Android app, which then plays through the phone)
   - **grey:** no stream found yet; start playback first
 
   Hover the button for details.
@@ -48,8 +50,14 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 | Hosts | `core/hosts/` | Where a cast goes: `web` (Cast Web SDK), `android` (the app, via a `WebMessageListener` bridge), `bookmarklet` (app intent on Android, web SDK elsewhere) |
 | Extension | `extension/` | MV3: `page.js` runs in the page (MAIN world); `background.js` sniffs manifests with `webRequest` and relays them through `isolated.js` |
 | Android app | `android/` | Kotlin. WebView with the core injected into every frame at document start, `shouldInterceptRequest` sniffing, native Cast SDK with media notification, Share target and `acast://cast` hand-off. Pages can only cast within 5 s of the user touching them |
-| DLNA | `android/…/Dlna*.kt` | `DlnaProtocol.kt` finds TVs (SSDP) and sends AVTransport commands, `Dlna.kt` follows playback, `DlnaBar.kt` is the control bar |
+| DLNA | `android/…/Dlna*.kt` | `DlnaProtocol.kt` finds TVs (SSDP) and sends AVTransport commands, `Dlna.kt` follows playback; `PlayerBar.kt` is the control bar, shared with other screens |
+| Relay | `android/…/Relay.kt`, `Manifests.kt`, `HttpServer.kt` | The phone's web server on port 8765. Fetches a stream with the browser's headers and cookies and rewrites HLS/DASH manifests so every part comes through the phone. Only addresses signed for the current video are fetched. For DLNA TVs, HLS is sent as one continuous file |
+| Relay, app side | `android/…/PhoneRelay.kt`, `RelayService.kt` | Remembers request headers, decides when the relay is needed, keeps the phone awake while something plays |
+| Receiver page | `android/js/receiver.*`, `android/…/WebScreens.kt` | Served by the phone to other screens; plays with hls.js or dash.js. Commands go over an event stream, state comes back by POST |
+| Pairing | `docs/tv.html`, `docs/src/tv-page.ts`, `android/…/Pairing.kt` | Leads a screen from GitHub Pages to the phone without a server, see below |
 | Bookmarklet | `docs/src/loader.js`, `docs/src/bookmarklet.ts` | Loads `acast.js` from the site; if the page blocks it, a built-in scan finds the stream and hands it over directly |
+
+**Pairing without a server.** The TV page is a static https page: it can't search the Wi-Fi, and nothing can connect to it, except over WebRTC. Its QR code holds the port and credentials of a waiting WebRTC connection. The phone sends that port one signed connectivity check (a STUN packet) whose *priority* field is the phone's IPv4 address and whose source port is its web server's port. Browsers hide the address of an unknown peer but show both of those in `getStats()`, so the page knows where to go and opens `http://<phone>:8765/`. The page's own address is hidden from the phone too, so the packet goes to every address on the network. The typed number is the same address in digits.
 
 Videos in iframes hand the cast request to the top page, which asks for one confirming click (the device picker needs a user click in the top frame).
 
@@ -57,7 +65,7 @@ Videos in iframes hand the cast request to the top page, which asks for one conf
 
 ```bash
 npm install
-npm run build        # build/extension, build/site (GitHub Pages), build/android-assets (app's page script)
+npm run build        # build/extension, build/site (GitHub Pages), build/android-assets (app's page script and receiver page)
 npm run serve        # local test server on http://localhost:8080
 ```
 
@@ -90,10 +98,12 @@ Android signing uses the same secrets as your other apps: `ANDROID_KEYSTORE_BASE
 
 One-time setup: **Settings → Pages → Source: GitHub Actions** (already done for jncchds/ACast). For a custom domain, set the repository variable `ACAST_SITE_URL`.
 
-## Known limits of Tier 0
-- Streams the check marks yellow won't play: the TV can't send the site's cookies or Referer, and the server must allow cross-site reads (CORS). The plan is Tier 2, a WebRTC relay from the sender device, still with no proxy.
+## Known limits
+- Extension and bookmarklet: streams the check marks yellow won't play, because a browser can't serve files to the TV. Sending them from desktop Chrome to the receiver page would need a server to introduce the two browsers.
+- Relay: sites that sign every request in their own script, or that build the playlist in the page (`blob:`), don't work. Neither does DRM. Traffic between phone and TV is plain http on the local network.
+- Other screens: pairing by QR code needs a browser with WebRTC, a network that lets devices talk to each other (guest Wi-Fi often doesn't), and a screen whose firewall lets the packet in; typing the number avoids the WebRTC part. `<track>` subtitles are not shown yet.
 - The check samples one quality level and one segment. It can't verify plain MP4 files that block cross-site reads ("probably OK"), and Chrome's local-network protection makes it unreliable for streams on `localhost` or the LAN.
 - Subtitles: the panel lists those inside the HLS/DASH manifest and WebVTT files from `<track>` elements. Subtitles a player loads with its own script are not picked up, the files need CORS, and an MP4 without CORS is sent without subtitles because it would stop playing. The Android app does not send `<track>` subtitles yet.
-- DLNA TVs (Android app only) get the stream's address like a Chromecast does, but support less: most play MP4, many don't play HLS/DASH or https links. The color of the cast button is about Chromecast, not DLNA. There are no subtitles and no notification for DLNA yet.
+- DLNA TVs (Android app only): HLS is joined into one MPEG-TS or MP4 file when sound and picture come together; otherwise, and for DASH, the TV has to support the format itself. The color of the cast button is about Chromecast, not DLNA. There are no subtitles and no notification for DLNA yet.
 - DRM streams (Netflix and similar) are out of scope.
 - Chrome Web Store policy on injecting a remote SDK into pages still needs checking before publishing there. Releases are for loading unpacked.

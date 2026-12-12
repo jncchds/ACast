@@ -1,7 +1,7 @@
 import { isManifestKind } from './classify';
 import { createControls, type Controls } from './controls';
 import { watchVideos } from './detect';
-import { diagnose, VERDICT_LABEL, type Diagnosis } from './diagnose';
+import { diagnose, isBlocked, VERDICT_LABEL } from './diagnose';
 import { openCastPage } from './fallback';
 import { GLOBAL_FLAG, MSG_TAG } from './ids';
 import { installNetworkHooks, watchResourceTiming } from './hooks';
@@ -32,8 +32,6 @@ function shortLabel(url: string, kind: MediaKind): string {
     return url;
   }
 }
-
-const isWarning = (d: Diagnosis) => d.verdict === 'cors-locked' || d.verdict === 'needs-auth' || d.verdict === 'error';
 
 /**
  * Page-world entry point. Runs in every frame (extension: MAIN world at document_start;
@@ -119,7 +117,11 @@ export function start(host: CastHost = webHost): void {
       overlay.setState(v, 'ready', `Cast to TV: ${c.url}`);
       void diagnose(c.url, c.kind).then((d) => {
         if (candidateFor(v)?.url !== c.url || c.url === tvUrl || failed.has(c.url)) return; // changed meanwhile
-        overlay?.setState(v, isWarning(d) ? 'warn' : 'ready', `Cast to TV (${VERDICT_LABEL[d.verdict]}): ${d.detail}\n${c.url}`);
+        if (host.relays && isBlocked(d)) {
+          overlay?.setState(v, 'ready', `Cast to TV through this phone (${VERDICT_LABEL[d.verdict]})\n${c.url}`);
+          return;
+        }
+        overlay?.setState(v, isBlocked(d) ? 'warn' : 'ready', `Cast to TV (${VERDICT_LABEL[d.verdict]}): ${d.detail}\n${c.url}`);
       });
     }
   };
@@ -168,7 +170,7 @@ export function start(host: CastHost = webHost): void {
       }
       const d = await diagnose(req.url, req.kind);
       recordOutcome(req, `failed: ${err.message}`);
-      ov.toast(isWarning(d) ? `${err.message} ${d.detail}` : err.message, undefined, 10000);
+      ov.toast(isBlocked(d) && !host.relays ? `${err.message} ${d.detail}` : err.message, undefined, 10000);
     }
   };
 

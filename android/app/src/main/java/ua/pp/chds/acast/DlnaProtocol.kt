@@ -18,7 +18,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 // UPnP AV / DLNA: finding TVs and the few playback commands we need. Plain JVM code; everything here blocks.
 
 /** A TV (or speaker, Kodi, …) that accepts UPnP playback commands. */
-data class DlnaDevice(val id: String, val name: String, val controlUrl: String, val serviceType: String)
+data class DlnaDevice(override val id: String, override val name: String, val controlUrl: String, val serviceType: String) : Tv
 
 /** The TV answered a command with an error. */
 class DlnaError(val code: Int, message: String) : IOException(message)
@@ -117,8 +117,6 @@ object DlnaDiscovery {
 
 /** Playback commands for one TV. */
 class DlnaClient(private val device: DlnaDevice) {
-    enum class Transport { PLAYING, PAUSED, STOPPED, BUSY }
-
     /** Seconds; a duration of 0 means live or not known. */
     data class Position(val time: Int, val duration: Int)
 
@@ -197,7 +195,8 @@ class DlnaClient(private val device: DlnaDevice) {
     companion object {
         fun metadata(url: String, contentType: String, title: String): String {
             // Plain files allow seeking by byte range; TVs read that from these DLNA flags.
-            val features = if (contentType.startsWith("video/")) {
+            // Joined streams (Relay) have no length, so no byte ranges either.
+            val features = if (contentType.startsWith("video/") && !url.contains("/joined.")) {
                 "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
             } else {
                 "*"

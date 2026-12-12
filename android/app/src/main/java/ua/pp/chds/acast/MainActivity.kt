@@ -1,10 +1,12 @@
 package ua.pp.chds.acast
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Patterns
@@ -48,17 +50,18 @@ import org.json.JSONObject
  * A small browser whose pages get ACast's cast buttons (the shared web core, injected into every frame),
  * plus a panel for streams handed over directly (Share → ACast, the bookmarklet's acast:// intent).
  */
-class MainActivity : AppCompatActivity(), Dlna.Listener {
+class MainActivity : AppCompatActivity(), Dlna.Listener, WebScreens.Listener {
 
     private lateinit var web: WebView
     private lateinit var urlField: EditText
     private lateinit var progress: LinearProgressIndicator
     private lateinit var caster: Caster
     private lateinit var siteMode: SiteMode
-    private lateinit var dlnaBar: DlnaBar
+    private lateinit var playerBar: PlayerBar
 
     /** Refreshes the open "Where to play?" dialog when another TV turns up. */
     private var refreshPicker: (() -> Unit)? = null
+    private val screenDialog by lazy { ScreenDialog(this) }
     private val prefs by lazy { getSharedPreferences("browser", MODE_PRIVATE) }
 
     private lateinit var panel: View
@@ -97,12 +100,13 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
         panelCast = findViewById(R.id.panel_cast)
         panelOpen = findViewById(R.id.panel_open)
 
+        PhoneRelay.init(this)
         val routeButton = findViewById<MediaRouteButton>(R.id.cast_button)
         caster = Caster(this, routeButton)
         if (caster.isAvailable) CastButtonFactory.setUpMediaRouteButton(applicationContext, routeButton)
         else routeButton.visibility = View.GONE
 
-        dlnaBar = DlnaBar(findViewById(R.id.dlna_bar))
+        playerBar = PlayerBar(findViewById(R.id.dlna_bar))
         setUpWebView()
         setUpUrlField()
         setUpMenu()
@@ -129,6 +133,8 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
     override fun onStart() {
         super.onStart()
         caster.start()
+        PhoneRelay.onAppVisible(true)
+        WebScreens.listener = this
         Dlna.listener = this
         Dlna.scan()
     }
@@ -136,6 +142,8 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
     override fun onStop() {
         caster.stop()
         Dlna.listener = null
+        WebScreens.listener = null
+        PhoneRelay.onAppVisible(false)
         super.onStop()
     }
 
@@ -168,6 +176,12 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
             Intent.ACTION_VIEW -> {
                 val data = intent.data ?: return false
                 if (data.scheme != "acast") return false
+                // The ACast TV page's QR code, scanned with another app.
+                if (data.host == "pair") {
+                    if (web.url == null) loadUrl(BuildConfig.START_URL)
+                    screenDialog.pair(intent.getStringExtra("link") ?: data.toString())
+                    return true
+                }
                 // From the bookmarklet (S.req extra) or a plain acast://cast#<json> link.
                 val json = intent.getStringExtra("req") ?: data.fragment
                 val req = CastRequest.fromJson(json) ?: return false
@@ -193,14 +207,36 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
 
     /** Send a video to the TV in use; ask when there is a choice. */
     private fun cast(req: CastRequest, done: (Result<String>) -> Unit) {
-        val target = Dlna.target
+        askForNotifications()
         when {
-            target != null -> playOnDlna(target, req, done)
-            caster.isConnected || (caster.isAvailable && Dlna.devices.isEmpty()) -> caster.cast(req, done)
-            else -> pickTv(onCancel = { done(Result.failure(Exception("Cancelled."))) }) { device ->
-                if (device == null) caster.cast(req, done) else playOnDlna(device, req, done)
-            }
+            WebScreens.target != null || Dlna.target != null -> playOn(WebScreens.target ?: Dlna.target, req, done)
+            caster.isConnected || (caster.isAvailable && Dlna.devices.isEmpty() && WebScreens.screens.isEmpty()) -> caster.cast(req, done)
+            else -> pickTv(onCancel = { done(Result.failure(Exception("Cancelled."))) }) { tv -> playOn(tv, req, done) }
         }
+    }
+
+    /** [tv] null = Chromecast. */
+    private fun playOn(tv: Tv?, req: CastRequest, done: (Result<String>) -> Unit) {
+        when (tv) {
+            is DlnaDevice -> {
+                WebScreens.target = null
+                playOnDlna(tv, req, done)
+            }
+            is WebScreen -> {
+                Dlna.target = null
+                val result = runCatching { WebScreens.play(tv, req) }
+                if (result.getOrDefault(false)) done(Result.success(getString(R.string.dlna_sent, tv.name)))
+                else done(Result.failure(Exception(result.exceptionOrNull()?.message ?: getString(R.string.dlna_unreachable, tv.name))))
+            }
+            else -> caster.cast(req, done)
+        }
+    }
+
+    /** Android 13+: without it, the "playing through this phone" notification with its Stop button stays hidden. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || prefs.getBoolean(KEY_ASKED, false)) return
+        prefs.edit().putBoolean(KEY_ASKED, true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
     }
 
     private fun playOnDlna(device: DlnaDevice, req: CastRequest, done: (Result<String>) -> Unit) {
@@ -217,17 +253,18 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
         }
     }
 
-    /** List the DLNA TVs, adding new ones as they answer. [onPick] gets null for Chromecast. */
-    private fun pickTv(onCancel: () -> Unit = {}, onPick: (DlnaDevice?) -> Unit) {
+    /** List the DLNA TVs and other screens, adding new ones as they turn up. [onPick] gets null for Chromecast. */
+    private fun pickTv(onCancel: () -> Unit = {}, onPick: (Tv?) -> Unit) {
         val rows = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
-        var shown = emptyList<DlnaDevice>()
+        var shown = emptyList<Tv>()
         val first = if (caster.isAvailable) 1 else 0
         val refresh = {
-            shown = Dlna.devices
+            shown = WebScreens.screens + Dlna.devices
             rows.clear()
             if (caster.isAvailable) rows.add(getString(R.string.dlna_chromecast))
-            rows.addAll(shown.map { it.name })
-            if (shown.isEmpty()) rows.add(getString(R.string.dlna_searching))
+            rows.addAll(shown.map { if (it is WebScreen) "${it.name} · ${it.address}" else it.name })
+            rows.add(getString(R.string.screen_add))
+            if (Dlna.devices.isEmpty()) rows.add(getString(R.string.dlna_searching))
         }
         refresh()
         val dialog: AlertDialog = MaterialAlertDialogBuilder(this)
@@ -240,7 +277,13 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
         // Set here rather than in the builder, so tapping "Looking for…" doesn't close the dialog.
         dialog.listView.setOnItemClickListener { _, _, position, _ ->
             val device = shown.getOrNull(position - first)
-            if (device == null && position >= first) return@setOnItemClickListener
+            if (device == null && position >= first) {
+                if (position - first == shown.size) {
+                    dialog.dismiss()
+                    screenDialog.show(onCancel, onPick)
+                }
+                return@setOnItemClickListener
+            }
             dialog.dismiss()
             onPick(device)
         }
@@ -252,7 +295,23 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
         refreshPicker?.invoke()
     }
 
-    override fun onState(state: Dlna.State?) = dlnaBar.show(state)
+    override fun onScreens() {
+        refreshPicker?.invoke()
+        screenDialog.onScreens()
+    }
+
+    override fun onState(state: TvState?) = showPlayer()
+
+    override fun onScreenState(state: TvState?) = showPlayer()
+
+    /** The bar follows the TV in use when both a DLNA TV and another screen play. */
+    private fun showPlayer() {
+        val screenFirst = Dlna.state == null || (WebScreens.state != null && WebScreens.target != null)
+        if (screenFirst) playerBar.show(WebScreens.state, WebScreens) else playerBar.show(Dlna.state, Dlna)
+    }
+
+    override fun onScreenProblem(text: String?, screen: WebScreen) =
+        toast(if (text == null) getString(R.string.dlna_lost, screen.name) else getString(R.string.screen_failed, screen.name, text))
 
     override fun onProblem(problem: Dlna.Problem, device: DlnaDevice) {
         val text = if (problem == Dlna.Problem.LOST) R.string.dlna_lost else R.string.dlna_not_playable
@@ -358,6 +417,7 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 // Sees every request, including ones from workers that the page hooks can't see. Observe only.
                 val url = request.url.toString()
+                if (request.method == "GET") PhoneRelay.note(request.url, request.requestHeaders)
                 val kind = CastRequest.classify(url)
                 if (kind == "hls" || kind == "dash") {
                     val msg = JSONObject().put("type", "manifest").put("url", url).put("kind", kind).toString()
@@ -420,12 +480,29 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
                     }
                 }
                 menu.add(R.string.menu_dlna).setOnMenuItemClickListener {
-                    pickTv { device ->
-                        Dlna.target = device
-                        if (device != null) toast(getString(R.string.dlna_chosen, device.name))
+                    pickTv { tv ->
+                        Dlna.target = tv as? DlnaDevice
+                        WebScreens.target = tv as? WebScreen
+                        if (tv != null) toast(getString(R.string.dlna_chosen, tv.name))
                         else findViewById<MediaRouteButton>(R.id.cast_button).showDialog()
                     }
                     true
+                }
+                menu.add(R.string.menu_screen).setOnMenuItemClickListener {
+                    screenDialog.show { tv ->
+                        Dlna.target = null
+                        WebScreens.target = tv as? WebScreen
+                        if (tv != null) toast(getString(R.string.dlna_chosen, tv.name))
+                    }
+                    true
+                }
+                menu.add(R.string.menu_relay).apply {
+                    isCheckable = true
+                    isChecked = PhoneRelay.always
+                    setOnMenuItemClickListener {
+                        PhoneRelay.always = !PhoneRelay.always
+                        true
+                    }
                 }
             }.show()
         }
@@ -534,6 +611,7 @@ class MainActivity : AppCompatActivity(), Dlna.Listener {
 
         /** Must match the WebMessageListener name the page script expects (core/hosts/android.ts). */
         private const val BRIDGE_NAME = "ACastNative"
+        private const val KEY_ASKED = "asked_notifications"
         private const val KEY_LAST_URL = "last_url"
         private const val USER_ACTION_WINDOW_MS = 5_000L
     }
