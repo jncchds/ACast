@@ -3,6 +3,8 @@
     <string name="app_name">ACast</string>
     <string name="share_label">Cast with ACast</string>
     <string name="url_hint">Search or type a web address</string>
+    <string name="menu">Menu</string>
+    <string name="menu_desktop_site">Desktop site</string>
     <string name="cast_panel_cast">Cast to TV</string>
     <string name="cast_panel_open_page">Open page</string>
     <string name="cast_panel_dismiss">Dismiss</string>
@@ -13,4 +15,20 @@
     <string name="status_load_failed">The TV could not load this stream (%1$s).</string>
     <string name="status_session_failed">Could not connect to the TV.</string>
     <string name="status_no_app">No app can open this link.</string>
+    <string name="menu_dlna">DLNA TVs (UPnP)…</string>
+    <string name="dlna_pick_title">Where to play?</string>
+    <string name="dlna_chromecast">Chromecast / Google TV…</string>
+    <string name="dlna_searching">Looking for DLNA TVs…</string>
+    <string name="dlna_chosen">Videos will play on %1$s.</string>
+    <string name="dlna_sent">Sent to %1$s</string>
+    <string name="dlna_unreachable">Could not reach %1$s.</string>
+    <string name="dlna_lost">Lost the connection to %1$s.</string>
+    <string name="dlna_not_playable">%1$s did not start the video. Many DLNA TVs can\'t play HLS/DASH streams or https links.</string>
+    <string name="dlna_playing">Playing on %1$s</string>
+    <string name="dlna_paused">Paused on %1$s</string>
+    <string name="dlna_loading">Loading on %1$s…</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="stop">Stop</string>
+    <string name="position">Position</string>
 </resources>

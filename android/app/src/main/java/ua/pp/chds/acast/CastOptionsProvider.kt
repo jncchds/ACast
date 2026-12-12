@@ -12,7 +12,7 @@ import com.google.android.gms.cast.framework.media.NotificationOptions
 class CastOptionsProvider : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions {
         val notification = NotificationOptions.Builder()
-            .setTargetActivityClassName(MainActivity::class.java.name)
+            .setTargetActivityClassName(ReturnActivity::class.java.name)
             .build()
         val media = CastMediaOptions.Builder()
             .setNotificationOptions(notification)

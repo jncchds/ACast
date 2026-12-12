@@ -12,7 +12,7 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 
 ## Install
 
-**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
+**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. If a DLNA (UPnP) TV is on the same Wi-Fi, the app asks where to play; **Menu → DLNA TVs** picks one in advance. **Menu → Desktop site** switches between a site's desktop and mobile versions. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
 
 **Bookmarklet:** open https://jncchds.github.io/ACast/bookmarklet.html and follow the steps.
 
@@ -48,6 +48,7 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 | Hosts | `core/hosts/` | Where a cast goes: `web` (Cast Web SDK), `android` (the app, via a `WebMessageListener` bridge), `bookmarklet` (app intent on Android, web SDK elsewhere) |
 | Extension | `extension/` | MV3: `page.js` runs in the page (MAIN world); `background.js` sniffs manifests with `webRequest` and relays them through `isolated.js` |
 | Android app | `android/` | Kotlin. WebView with the core injected into every frame at document start, `shouldInterceptRequest` sniffing, native Cast SDK with media notification, Share target and `acast://cast` hand-off. Pages can only cast within 5 s of the user touching them |
+| DLNA | `android/…/Dlna*.kt` | `DlnaProtocol.kt` finds TVs (SSDP) and sends AVTransport commands, `Dlna.kt` follows playback, `DlnaBar.kt` is the control bar |
 | Bookmarklet | `docs/src/loader.js`, `docs/src/bookmarklet.ts` | Loads `acast.js` from the site; if the page blocks it, a built-in scan finds the stream and hands it over directly |
 
 Videos in iframes hand the cast request to the top page, which asks for one confirming click (the device picker needs a user click in the top frame).
@@ -93,5 +94,6 @@ One-time setup: **Settings → Pages → Source: GitHub Actions** (already done 
 - Streams the check marks yellow won't play: the TV can't send the site's cookies or Referer, and the server must allow cross-site reads (CORS). The plan is Tier 2, a WebRTC relay from the sender device, still with no proxy.
 - The check samples one quality level and one segment. It can't verify plain MP4 files that block cross-site reads ("probably OK"), and Chrome's local-network protection makes it unreliable for streams on `localhost` or the LAN.
 - Subtitles: the panel lists those inside the HLS/DASH manifest and WebVTT files from `<track>` elements. Subtitles a player loads with its own script are not picked up, the files need CORS, and an MP4 without CORS is sent without subtitles because it would stop playing. The Android app does not send `<track>` subtitles yet.
+- DLNA TVs (Android app only) get the stream's address like a Chromecast does, but support less: most play MP4, many don't play HLS/DASH or https links. The color of the cast button is about Chromecast, not DLNA. There are no subtitles and no notification for DLNA yet.
 - DRM streams (Netflix and similar) are out of scope.
 - Chrome Web Store policy on injecting a remote SDK into pages still needs checking before publishing there. Releases are for loading unpacked.

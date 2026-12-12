@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.ArrayAdapter
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -23,9 +24,12 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -36,6 +40,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.google.android.gms.cast.framework.CastButtonFactory
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import org.json.JSONObject
 
@@ -43,12 +48,18 @@ import org.json.JSONObject
  * A small browser whose pages get ACast's cast buttons (the shared web core, injected into every frame),
  * plus a panel for streams handed over directly (Share → ACast, the bookmarklet's acast:// intent).
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), Dlna.Listener {
 
     private lateinit var web: WebView
     private lateinit var urlField: EditText
     private lateinit var progress: LinearProgressIndicator
     private lateinit var caster: Caster
+    private lateinit var siteMode: SiteMode
+    private lateinit var dlnaBar: DlnaBar
+
+    /** Refreshes the open "Where to play?" dialog when another TV turns up. */
+    private var refreshPicker: (() -> Unit)? = null
+    private val prefs by lazy { getSharedPreferences("browser", MODE_PRIVATE) }
 
     private lateinit var panel: View
     private lateinit var panelTitle: TextView
@@ -91,15 +102,22 @@ class MainActivity : AppCompatActivity() {
         if (caster.isAvailable) CastButtonFactory.setUpMediaRouteButton(applicationContext, routeButton)
         else routeButton.visibility = View.GONE
 
+        dlnaBar = DlnaBar(findViewById(R.id.dlna_bar))
         setUpWebView()
         setUpUrlField()
+        setUpMenu()
         setUpPanel()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()
         })
 
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        if (!handleIntent(intent) && savedInstanceState == null) loadUrl(BuildConfig.START_URL)
+        // A restored page wins over the intent, which is the one that first opened the app (an old share, say).
+        val restored = savedInstanceState != null && web.restoreState(savedInstanceState) != null
+        if (!restored && !handleIntent(intent)) {
+            // Coming back from the media notification after Android closed the app: reopen the last page.
+            val last = if (intent.getBooleanExtra(EXTRA_RETURN, false)) prefs.getString(KEY_LAST_URL, null) else null
+            loadUrl(last ?: BuildConfig.START_URL)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -111,10 +129,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         caster.start()
+        Dlna.listener = this
+        Dlna.scan()
     }
 
     override fun onStop() {
         caster.stop()
+        Dlna.listener = null
         super.onStop()
     }
 
@@ -168,6 +189,78 @@ class MainActivity : AppCompatActivity() {
 
     // endregion
 
+    // region Where to play
+
+    /** Send a video to the TV in use; ask when there is a choice. */
+    private fun cast(req: CastRequest, done: (Result<String>) -> Unit) {
+        val target = Dlna.target
+        when {
+            target != null -> playOnDlna(target, req, done)
+            caster.isConnected || (caster.isAvailable && Dlna.devices.isEmpty()) -> caster.cast(req, done)
+            else -> pickTv(onCancel = { done(Result.failure(Exception("Cancelled."))) }) { device ->
+                if (device == null) caster.cast(req, done) else playOnDlna(device, req, done)
+            }
+        }
+    }
+
+    private fun playOnDlna(device: DlnaDevice, req: CastRequest, done: (Result<String>) -> Unit) {
+        Dlna.play(device, req) { result ->
+            done(
+                result.fold(
+                    { Result.success(getString(R.string.dlna_sent, device.name)) },
+                    { e ->
+                        val text = if (e is DlnaError) getString(R.string.status_load_failed, e.message) else getString(R.string.dlna_unreachable, device.name)
+                        Result.failure(Exception(text))
+                    },
+                ),
+            )
+        }
+    }
+
+    /** List the DLNA TVs, adding new ones as they answer. [onPick] gets null for Chromecast. */
+    private fun pickTv(onCancel: () -> Unit = {}, onPick: (DlnaDevice?) -> Unit) {
+        val rows = ArrayAdapter<String>(this, android.R.layout.simple_list_item_1)
+        var shown = emptyList<DlnaDevice>()
+        val first = if (caster.isAvailable) 1 else 0
+        val refresh = {
+            shown = Dlna.devices
+            rows.clear()
+            if (caster.isAvailable) rows.add(getString(R.string.dlna_chromecast))
+            rows.addAll(shown.map { it.name })
+            if (shown.isEmpty()) rows.add(getString(R.string.dlna_searching))
+        }
+        refresh()
+        val dialog: AlertDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.dlna_pick_title)
+            .setAdapter(rows, null)
+            .setNegativeButton(android.R.string.cancel) { d, _ -> d.cancel() }
+            .setOnCancelListener { onCancel() }
+            .setOnDismissListener { refreshPicker = null }
+            .show()
+        // Set here rather than in the builder, so tapping "Looking for…" doesn't close the dialog.
+        dialog.listView.setOnItemClickListener { _, _, position, _ ->
+            val device = shown.getOrNull(position - first)
+            if (device == null && position >= first) return@setOnItemClickListener
+            dialog.dismiss()
+            onPick(device)
+        }
+        refreshPicker = refresh
+        Dlna.scan()
+    }
+
+    override fun onDevices() {
+        refreshPicker?.invoke()
+    }
+
+    override fun onState(state: Dlna.State?) = dlnaBar.show(state)
+
+    override fun onProblem(problem: Dlna.Problem, device: DlnaDevice) {
+        val text = if (problem == Dlna.Problem.LOST) R.string.dlna_lost else R.string.dlna_not_playable
+        toast(getString(text, device.name))
+    }
+
+    // endregion
+
     // region Cast panel
 
     private fun setUpPanel() {
@@ -180,7 +273,7 @@ class MainActivity : AppCompatActivity() {
             val req = panelRequest ?: return@setOnClickListener
             panelCast.isEnabled = false
             setPanelStatus(getString(R.string.status_connecting))
-            caster.cast(req) { result ->
+            cast(req) { result ->
                 panelCast.isEnabled = true
                 setPanelStatus(result.fold({ it }, { it.message?.takeIf { m -> m != "Cancelled." } }))
             }
@@ -229,6 +322,8 @@ class MainActivity : AppCompatActivity() {
             injectAfterLoad = true // older WebView: top frame only, after load
         }
 
+        siteMode = SiteMode(web).apply { apply() }
+
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -248,6 +343,12 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 mainFrameProxy = null
                 if (!urlField.hasFocus()) urlField.setText(url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                // Also called when a page changes its address without loading.
+                if (!urlField.hasFocus()) urlField.setText(url)
+                if (url.startsWith("http")) prefs.edit().putString(KEY_LAST_URL, url).apply()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -302,8 +403,31 @@ class MainActivity : AppCompatActivity() {
                 }
                 val req = msg.optJSONObject("req")?.let { CastRequest.fromJson(it) }
                     ?: return reply(false, "Invalid cast request.")
-                caster.cast(req) { result -> result.fold({ reply(true, it) }, { reply(false, it.message ?: "Cast failed.") }) }
+                cast(req) { result -> result.fold({ reply(true, it) }, { reply(false, it.message ?: "Cast failed.") }) }
             }
+        }
+    }
+
+    private fun setUpMenu() {
+        findViewById<ImageButton>(R.id.menu_button).setOnClickListener { button ->
+            PopupMenu(this, button).apply {
+                menu.add(R.string.menu_desktop_site).apply {
+                    isCheckable = true
+                    isChecked = siteMode.isDesktop
+                    setOnMenuItemClickListener {
+                        siteMode.setDesktop(!siteMode.isDesktop)
+                        true
+                    }
+                }
+                menu.add(R.string.menu_dlna).setOnMenuItemClickListener {
+                    pickTv { device ->
+                        Dlna.target = device
+                        if (device != null) toast(getString(R.string.dlna_chosen, device.name))
+                        else findViewById<MediaRouteButton>(R.id.cast_button).showDialog()
+                    }
+                    true
+                }
+            }.show()
         }
     }
 
@@ -339,7 +463,7 @@ class MainActivity : AppCompatActivity() {
             fullscreenView != null -> exitFullscreen()
             panel.visibility == View.VISIBLE -> panel.visibility = View.GONE
             web.canGoBack() -> web.goBack()
-            else -> finish()
+            else -> moveTaskToBack(true) // keep the page, so the media notification can return to it
         }
     }
 
@@ -404,9 +528,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    private companion object {
+    companion object {
+        /** Set by [ReturnActivity]: show the page the user left, not the start page. */
+        const val EXTRA_RETURN = "ua.pp.chds.acast.RETURN"
+
         /** Must match the WebMessageListener name the page script expects (core/hosts/android.ts). */
-        const val BRIDGE_NAME = "ACastNative"
-        const val USER_ACTION_WINDOW_MS = 5_000L
+        private const val BRIDGE_NAME = "ACastNative"
+        private const val KEY_LAST_URL = "last_url"
+        private const val USER_ACTION_WINDOW_MS = 5_000L
     }
 }
