@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACast bookmarklet</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>ACast bookmarklet</h1>
+  <p>Adds Cast buttons to the videos on any page, with no extension or app to install. On Android it hands the
+     stream to the ACast app if you have it, and otherwise opens the ACast cast page.</p>
+
+  <section>
+    <h2>Install on Android (Chrome)</h2>
+    <ol>
+      <li>Tap <strong>Copy bookmarklet</strong>.</li>
+      <li>Bookmark this page (☆ in the menu), then edit that bookmark: name it <code>acast</code> and replace its URL
+          with the copied text.</li>
+      <li>On a page with a video, type <code>acast</code> in the address bar and tap the bookmark in the suggestions.
+          Cast buttons appear on the videos.</li>
+    </ol>
+    <div class="actions">
+      <button id="copy" type="button" class="primary">Copy bookmarklet</button>
+    </div>
+    <p id="copied" role="status"></p>
+  </section>
+
+  <section>
+    <h2>Install on desktop</h2>
+    <p>Drag this link to the bookmarks bar: <a id="link" href="#">ACast</a>. (The Chrome extension works better
+       on desktop, though.)</p>
+  </section>
+
+  <section>
+    <h2>The code</h2>
+    <textarea id="code" rows="6" readonly aria-label="Bookmarklet code"></textarea>
+  </section>
+</main>
+<script>
+  const code = "__BOOKMARKLET__";
+  document.getElementById('code').value = code;
+  document.getElementById('link').href = code;
+  document.getElementById('copy').addEventListener('click', async () => {
+    const status = document.getElementById('copied');
+    try {
+      await navigator.clipboard.writeText(code);
+      status.textContent = 'Copied.';
+    } catch {
+      const t = document.getElementById('code');
+      t.select();
+      status.textContent = 'Select the code below and copy it.';
+    }
+  });
+</script>
+</body>
+</html>

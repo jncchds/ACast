@@ -32,3 +32,17 @@ export function parseCastRequest(hash: string): CastRequest | null {
     return null;
   }
 }
+
+export const ANDROID_PACKAGE = 'ua.pp.chds.acast';
+
+/**
+ * Chrome-on-Android intent URL that opens the ACast app with this request, or the ACast cast page
+ * if the app is not installed.
+ */
+export function appIntentUrl(req: CastRequest): string {
+  const json = encodeURIComponent(JSON.stringify(req));
+  return (
+    `intent://cast#Intent;scheme=acast;package=${ANDROID_PACKAGE};` +
+    `S.req=${json};S.browser_fallback_url=${encodeURIComponent(castPageUrl(req))};end`
+  );
+}

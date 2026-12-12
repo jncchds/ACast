@@ -16,10 +16,6 @@ function handle(
 ): void {
   const kind = classifyUrl(finalUrl) ?? classifyUrl(reqUrl) ?? classifyContentType(contentType);
   if (!isManifestKind(kind)) return;
-  if (kind === 'dash') {
-    addManifest(finalUrl, kind, source);
-    return;
-  }
   getText()
     .then((t) => addManifest(finalUrl, kind, source, t ?? undefined))
     .catch(() => addManifest(finalUrl, kind, source));

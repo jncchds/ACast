@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ACast test page</title>
-<!-- ?dev loads the locally built page script first, so its network hooks are in place before the players start. -->
-<script>if (/[?&]dev\b/.test(location.search)) document.write('<script src="../build/extension/page.js"><\/script>');</script>
+<!-- Without the extension (or the Android app), load ACast's page script here, before the players start, so its
+     network hooks see their requests: the local build when served from the repo, acast.js on GitHub Pages. -->
+<script>if (!window.__ua_pp_chds_acast) document.write('<script src="' + (location.pathname.includes('/docs/') ? '../build/extension/page.js' : 'acast.js') + '"><\/script>');</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,7 +16,14 @@
      Default Media Receiver, so only streams whose servers allow it (CORS) will play on the TV.</p>
 
   <section>
-    <h2>1. Progressive MP4 (plain <code>src</code>)</h2>
+    <h2>1a. Progressive MP4, index at the start (<code>faststart</code>)</h2>
+    <video controls preload="metadata" playsinline
+      src="https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_5MB.mp4"></video>
+  </section>
+
+  <section>
+    <h2>1b. Progressive MP4, index at the end</h2>
+    <p>The player has to fetch the end of the file before it can start, which some TVs handle badly.</p>
     <video controls preload="metadata" playsinline
       poster="https://media.w3.org/2010/05/sintel/poster.png"
       src="https://media.w3.org/2010/05/sintel/trailer.mp4"></video>

@@ -150,12 +150,17 @@ export function createOverlay(onCast: (video: HTMLVideoElement) => void, onFirst
     },
     toast(text, actions, timeoutMs = 5000) {
       mount();
+      const list = actions ? (Array.isArray(actions) ? actions : [actions]) : [];
+      // Replace rather than stack: a repeated message, or an older question of the "pick one" kind.
+      for (const old of [...toasts.children] as HTMLElement[]) {
+        if (old.dataset.text === text || (list.length > 1 && old.classList.contains('choice'))) old.remove();
+      }
       const el = document.createElement('div');
+      el.dataset.text = text;
       el.className = 'toast';
       const span = document.createElement('span');
       span.textContent = text;
       el.appendChild(span);
-      const list = actions ? (Array.isArray(actions) ? actions : [actions]) : [];
       if (list.length > 1) el.classList.add('choice');
       for (const action of list) {
         const b = document.createElement('button');

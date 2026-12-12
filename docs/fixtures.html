@@ -4,7 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ACast fixtures</title>
-<script>if (/[?&]dev\b/.test(location.search)) document.write('<script src="../build/extension/page.js"><\/script>');</script>
+<!-- Without the extension (or the Android app), load ACast's page script here, before the players start, so its
+     network hooks see their requests: the local build when served from the repo, acast.js on GitHub Pages. -->
+<script>if (!window.__ua_pp_chds_acast) document.write('<script src="' + (location.pathname.includes('/docs/') ? '../build/extension/page.js' : 'acast.js') + '"><\/script>');</script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -38,7 +40,7 @@
     hls.attachMedia(v);
     out.textContent = 'Checking…';
     const api = window.__ua_pp_chds_acast;
-    if (!api) { out.textContent = 'ACast is not loaded (open with ?dev or install the extension).'; return; }
+    if (!api) { out.textContent = 'ACast is not loaded (run npm run build first).'; return; }
     await new Promise((r) => setTimeout(r, 1500));
     const [c] = await api.candidates();
     out.textContent = c?.candidate

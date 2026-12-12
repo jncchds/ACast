@@ -12,6 +12,8 @@ export interface Candidate {
   /** true = HLS master playlist / DASH manifest; false = HLS media playlist; undefined = unknown. */
   isMaster?: boolean;
   hlsSegmentFormat?: HlsSegmentFormat;
+  /** Total length in seconds for on-demand streams (undefined: live or not known yet). Used to match players. */
+  duration?: number;
   source: CandidateSource;
   seenAt: number;
 }
