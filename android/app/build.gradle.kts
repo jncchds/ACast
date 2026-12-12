@@ -2,8 +2,8 @@ plugins {
     id("com.android.application")
 }
 
-// Version comes from the release branch (release/X.Y.Z → -PacastVersion=X.Y.Z) and the CI run number.
-val acastVersion = (findProperty("acastVersion") as String?) ?: "0.1.0"
+// The version comes from the VERSION file in the repository root, the build number from the CI run number.
+val acastVersion = rootDir.resolve("../VERSION").readText().trim()
 val acastBuild = (findProperty("acastBuild") as String?)?.toInt() ?: 1
 
 // The page script is built by `npm run build` (repo root) into build/android-assets.

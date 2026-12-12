@@ -1,7 +1,7 @@
 # Builds the Chrome extension and the Android app and publishes a GitHub release on pushes to
-# release/X.Y.Z branches. The version comes from the branch name (package.json's version is ignored);
-# the Android versionCode is the workflow run number. A new push to the same release branch moves the
-# tag and replaces the assets.
+# release/X.Y.Z branches. The branch name must match the VERSION file, and RELEASE_NOTES.md must have a
+# section for that version: it becomes the release's notes. The Android versionCode is the workflow run
+# number. A new push to the same release branch moves the tag and replaces the assets and notes.
 #
 # Android signing secrets (same names as the other apps): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD
 # (also the key password) and ANDROID_KEY_ALIAS. Without them the APK is signed with a throwaway debug key
@@ -23,7 +23,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - id: v
+        name: Check the version and its release notes
         shell: bash
         run: |
           version="${GITHUB_REF_NAME#release/}"
@@ -31,8 +33,18 @@ jobs:
             echo "::error::Branch must be named release/X.Y.Z (got '$GITHUB_REF_NAME')"
             exit 1
           fi
+          file="$(tr -d '[:space:]' < VERSION)"
+          if [ "$file" != "$version" ]; then
+            echo "::error::Branch $GITHUB_REF_NAME does not match VERSION ($file)"
+            exit 1
+          fi
+          # The "## v<version> — date" section, without its heading.
+          awk -v h="## v$version " 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' RELEASE_NOTES.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '^- ' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::RELEASE_NOTES.md has no notes under '## v$version — YYYY-MM-DD'"
+            exit 1
+          fi
           echo "name=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -42,7 +54,6 @@ jobs:
       - name: Build
         run: npm run build
         env:
-          ACAST_VERSION: ${{ steps.v.outputs.name }}
           # Optional repository variable (e.g. a custom domain); defaults to https://<owner>.github.io/<repo>.
           ACAST_SITE_URL: ${{ vars.ACAST_SITE_URL }}
       - name: Package extension
@@ -73,7 +84,7 @@ jobs:
           ACAST_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ACAST_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          ./gradlew assembleRelease --console=plain -PacastVersion=${{ steps.v.outputs.name }} -PacastBuild=$GITHUB_RUN_NUMBER
+          ./gradlew assembleRelease --console=plain -PacastBuild=$GITHUB_RUN_NUMBER
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/dist/ua.pp.chds.acast-${{ steps.v.outputs.name }}${{ steps.signing.outputs.suffix }}.apk"
       - name: Remove signing material
         if: always()
@@ -85,15 +96,20 @@ jobs:
           TAG: v${{ steps.v.outputs.name }}
           VERSION: ${{ steps.v.outputs.name }}
         run: |
-          notes="ACast $VERSION from \`$GITHUB_REF_NAME\` @ ${GITHUB_SHA::7}.
+          cat >> "$RUNNER_TEMP/notes.md" <<EOF
+
+          ### Install
 
           - Android: install the \`.apk\`, then Share a page to ACast or browse to it in the app.
           - Chrome extension: unzip, open \`chrome://extensions\`, turn on Developer mode, **Load unpacked** and pick the folder.
-          - Bookmarklet (no install): https://jncchds.github.io/ACast/bookmarklet.html"
+          - Bookmarklet (no install): https://jncchds.github.io/ACast/bookmarklet.html
+
+          Built from ${GITHUB_SHA::7}.
+          EOF
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true
-            gh release edit "$TAG" --notes "$notes"
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ACast $VERSION" --notes "$notes"
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "ACast $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
           fi

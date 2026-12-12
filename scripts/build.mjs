@@ -4,7 +4,7 @@
 //   build/android-assets/  script the Android app injects into pages (bundled into the APK)
 //
 // Environment:
-//   ACAST_VERSION   version to stamp (default: package.json); a "v" prefix and "-suffix" are handled
+//   ACAST_VERSION   version to stamp (default: the VERSION file); a "v" prefix and "-suffix" are handled
 //   ACAST_SITE_URL  public URL of build/site (default: GitHub Pages URL in Actions, localhost otherwise)
 import * as esbuild from 'esbuild';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -14,8 +14,7 @@ const root = resolve(import.meta.dirname, '..');
 const out = join(root, 'build');
 const watch = process.argv.includes('--watch');
 
-const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-const fullVersion = (process.env.ACAST_VERSION || pkg.version).replace(/^v/, '');
+const fullVersion = (process.env.ACAST_VERSION || (await readFile(join(root, 'VERSION'), 'utf8')).trim()).replace(/^v/, '');
 // Chrome wants 1-4 dot-separated integers; keep the full string in version_name.
 const manifestVersion = fullVersion.split(/[-+]/)[0];
 

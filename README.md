@@ -73,15 +73,17 @@ cd android
 
 Test the hand-off without a page: `adb shell am start -a android.intent.action.VIEW -d "acast://cast" --es req '{"url":"https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8","kind":"hls","title":"Test"}'`.
 
-Build settings (environment variables): `ACAST_VERSION` (default: `package.json`) and `ACAST_SITE_URL` (default: the GitHub Pages URL inside Actions, `http://localhost:8080/build/site` locally).
+Build settings (environment variables): `ACAST_VERSION` (default: the `VERSION` file) and `ACAST_SITE_URL` (default: the GitHub Pages URL inside Actions, `http://localhost:8080/build/site` locally).
 
 ## CI and releases
 
 | Workflow | Trigger | Result |
 |---|---|---|
 | `ci.yml` | push to `main`, pull requests | typecheck, build; the extension and a debug APK uploaded as workflow artifacts |
-| `release.yml` | push to a `release/X.Y.Z` branch (version from the branch name; pushing again replaces the assets) | GitHub Release `vX.Y.Z` with `ua.pp.chds.acast-X.Y.Z.apk` and `ua.pp.chds.acast-extension-X.Y.Z.zip` |
+| `release.yml` | push to a `release/X.Y.Z` branch (must match `VERSION`; pushing again replaces the assets and notes) | GitHub Release `vX.Y.Z` with `ua.pp.chds.acast-X.Y.Z.apk` and `ua.pp.chds.acast-extension-X.Y.Z.zip` |
 | `pages.yml` | push to `main` | `build/site` deployed to https://jncchds.github.io/ACast/ |
+
+To release, check that `VERSION` and the top section of `RELEASE_NOTES.md` are right on `main`, then run `git push origin main:release/X.Y.Z`. That section becomes the release's notes.
 
 Android signing uses the same secrets as your other apps: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` (also the key password) and `ANDROID_KEY_ALIAS`. Without them the release APK is signed with a debug key and named `-debug-signed`.
 
