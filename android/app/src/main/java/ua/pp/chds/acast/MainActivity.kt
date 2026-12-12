@@ -23,6 +23,8 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.PopupMenu
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
@@ -49,6 +51,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var urlField: EditText
     private lateinit var progress: LinearProgressIndicator
     private lateinit var caster: Caster
+    private lateinit var siteMode: SiteMode
+    private val prefs by lazy { getSharedPreferences("browser", MODE_PRIVATE) }
 
     private lateinit var panel: View
     private lateinit var panelTitle: TextView
@@ -93,13 +97,19 @@ class MainActivity : AppCompatActivity() {
 
         setUpWebView()
         setUpUrlField()
+        setUpMenu()
         setUpPanel()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = goBack()
         })
 
-        if (savedInstanceState != null) web.restoreState(savedInstanceState)
-        if (!handleIntent(intent) && savedInstanceState == null) loadUrl(BuildConfig.START_URL)
+        // A restored page wins over the intent, which is the one that first opened the app (an old share, say).
+        val restored = savedInstanceState != null && web.restoreState(savedInstanceState) != null
+        if (!restored && !handleIntent(intent)) {
+            // Coming back from the media notification after Android closed the app: reopen the last page.
+            val last = if (intent.getBooleanExtra(EXTRA_RETURN, false)) prefs.getString(KEY_LAST_URL, null) else null
+            loadUrl(last ?: BuildConfig.START_URL)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -229,6 +239,8 @@ class MainActivity : AppCompatActivity() {
             injectAfterLoad = true // older WebView: top frame only, after load
         }
 
+        siteMode = SiteMode(web).apply { apply() }
+
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val uri = request.url
@@ -248,6 +260,12 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 mainFrameProxy = null
                 if (!urlField.hasFocus()) urlField.setText(url)
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                // Also called when a page changes its address without loading.
+                if (!urlField.hasFocus()) urlField.setText(url)
+                if (url.startsWith("http")) prefs.edit().putString(KEY_LAST_URL, url).apply()
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -307,6 +325,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setUpMenu() {
+        findViewById<ImageButton>(R.id.menu_button).setOnClickListener { button ->
+            PopupMenu(this, button).apply {
+                menu.add(R.string.menu_desktop_site).apply {
+                    isCheckable = true
+                    isChecked = siteMode.isDesktop
+                }
+                setOnMenuItemClickListener {
+                    siteMode.setDesktop(!siteMode.isDesktop)
+                    true
+                }
+            }.show()
+        }
+    }
+
     private fun setUpUrlField() {
         urlField.setOnEditorActionListener { v, actionId, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
@@ -339,7 +372,7 @@ class MainActivity : AppCompatActivity() {
             fullscreenView != null -> exitFullscreen()
             panel.visibility == View.VISIBLE -> panel.visibility = View.GONE
             web.canGoBack() -> web.goBack()
-            else -> finish()
+            else -> moveTaskToBack(true) // keep the page, so the media notification can return to it
         }
     }
 
@@ -404,9 +437,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    private companion object {
+    companion object {
+        /** Set by [ReturnActivity]: show the page the user left, not the start page. */
+        const val EXTRA_RETURN = "ua.pp.chds.acast.RETURN"
+
         /** Must match the WebMessageListener name the page script expects (core/hosts/android.ts). */
-        const val BRIDGE_NAME = "ACastNative"
-        const val USER_ACTION_WINDOW_MS = 5_000L
+        private const val BRIDGE_NAME = "ACastNative"
+        private const val KEY_LAST_URL = "last_url"
+        private const val USER_ACTION_WINDOW_MS = 5_000L
     }
 }

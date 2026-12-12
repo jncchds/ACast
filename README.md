@@ -12,7 +12,7 @@ Status: **proof of concept (Tier 0)**. It finds the stream URL, checks whether t
 
 ## Install
 
-**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
+**Android app:** download `ua.pp.chds.acast-<version>.apk` from the repository's **Releases** and install it. Then either share a page to **ACast** from Chrome (Share → Cast with ACast) or type an address in the app. **Menu → Desktop site** switches between a site's desktop and mobile versions. Shared links that are themselves streams (`.m3u8`, `.mpd`, `.mp4`) go straight to a Cast panel.
 
 **Bookmarklet:** open https://jncchds.github.io/ACast/bookmarklet.html and follow the steps.
 

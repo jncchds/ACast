@@ -1,5 +1,10 @@
 # Release Notes
 
+## v0.1.1 — 2026-12-12
+
+- feat: Android: Menu → Desktop site switches between a site's desktop and mobile versions, and remembers the choice
+- fix: Android: tapping the casting notification returns to the page you were on instead of the start page
+
 ## v0.1.0 — 2026-12-12
 
 - feat: Chrome extension that adds a Cast button to web videos and plays them on Chromecast / Google TV, without a proxy (HLS, DASH and plain video files)

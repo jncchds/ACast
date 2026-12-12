@@ -34,6 +34,14 @@
             android:id="@+id/cast_button"
             android:layout_width="48dp"
             android:layout_height="48dp" />
+
+        <ImageButton
+            android:id="@+id/menu_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/menu"
+            android:src="@drawable/ic_more" />
     </LinearLayout>
 
     <com.google.android.material.progressindicator.LinearProgressIndicator

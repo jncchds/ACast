@@ -3,6 +3,8 @@
     <string name="app_name">ACast</string>
     <string name="share_label">Cast with ACast</string>
     <string name="url_hint">Search or type a web address</string>
+    <string name="menu">Menu</string>
+    <string name="menu_desktop_site">Desktop site</string>
     <string name="cast_panel_cast">Cast to TV</string>
     <string name="cast_panel_open_page">Open page</string>
     <string name="cast_panel_dismiss">Dismiss</string>
